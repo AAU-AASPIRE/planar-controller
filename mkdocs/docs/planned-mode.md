@@ -31,7 +31,9 @@ On the simulator that ran six units on three shuttles in 88 s, every shuttle bac
 The route graph below is still what the stations, queues and travel times come from.
 
 The space-time search runs in that setting too, with a short horizon (`planar/windowed.py`, see
-[Windowed paths](#windowed-paths)): the port sends it the same goals it sends the coordinator.
+[Windowed paths](#windowed-paths)): the port sends it the same goals it sends the coordinator. It is the
+line's default where the route layout is free (the simulation tool's tables); on the lab's layout of
+lanes only, the coordinator finds the paths.
 
 ## The route graph
 
@@ -199,7 +201,7 @@ the PMC's auto routing. `config/routes/sim.json` lays the stations out on the si
 
 ## Windowed paths
 
-`planar/windowed.py` (`WindowedTable`, experimental) finds the paths for goals sent one at a time, with
+`planar/windowed.py` (`WindowedTable`) finds the paths for goals sent one at a time, with
 the coordinator's calls (`connect`, `submit`, `pin`, `tick`). aaspire-mas's `CoordinatedTablePort` uses it
 with `paths="windowed"` (`planned_line --paths windowed`): the agents still decide who goes where.
 

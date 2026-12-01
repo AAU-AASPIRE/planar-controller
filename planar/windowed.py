@@ -1,4 +1,5 @@
-"""Windowed planning: the table's paths by space-time search with a short horizon (experimental).
+"""Windowed planning: the table's paths by space-time search with a short horizon (aaspire-mas's line
+uses it by default where the route layout is free).
 
 The agents decide who goes where and in which order; a port (aaspire-mas ``CoordinatedTablePort``) sends
 each shuttle to one place at a time: a station's dock or queue place, a buffer, home. ``WindowedTable``
