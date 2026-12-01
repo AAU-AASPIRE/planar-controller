@@ -82,7 +82,8 @@ With `"free": true` the graph is the table's grid of slots, as the coordinator's
   slow (`AGAINST_FACTOR`), so that a shuttle waiting on a lane never walls a corner off.
 - A dock or queue place is entered from any free neighbour, by the shuttles visiting its station; a
   shuttle standing in a station's places leaves through them, forwards.
-- A shuttle turns on any flyway's centre with the whole flyway free (`turnSpots` may list fewer).
+- A shuttle turns on any flyway's centre with the whole flyway free (`turnSpots` may list fewer). Turned on
+  a station's flyway, it goes from the centre straight into the station's dock or queue there.
 - `buffers` names the slots where a shuttle waits out of the way.
 - No `entry` or `exit` needed.
 
@@ -136,8 +137,17 @@ one acceleration, not one per slot.
 The times are estimates, so the `Executor` does not run the routes by the clock. It builds an action
 dependency graph from them: on each slot, whoever was planned to hold it before. A shuttle takes a step
 once every shuttle planned on the step's slots before it has left them. A late shuttle delays the ones
-behind it but cannot cause a collision. Straight moves that are ready are merged into one PMC move. As in
-the coordinator, a move does not go into the trail of another's move that has longer than 0.4 s to go.
+behind it but cannot cause a collision. Straight moves that are ready are merged into one PMC move, along a
+queue too. As in the coordinator, a move does not go into the trail of another's move that has longer than
+0.4 s to go.
+
+**Rounded corners.** Where the driver can (the PMC, the simulated driver), two straight runs at a right
+angle, every step of both ready, go as one move: a line, a quarter circle (radius a quarter slot, 30 mm),
+a line, without stopping at the corner (the PMC's motion buffer, `PmcDriver.move_blended`). The arc cuts
+into the slot inside the corner: it is rounded only if no other shuttle stands on that slot, moves through
+it or is routed through it, and the slot stays the shuttle's until it arrives (a re-plan routes the others
+around it). A rounded corner stopped by an obstacle is sent again straight: to the corner if it stopped
+before the arc, else on to its end.
 
 At a station the shuttle waits for the product agent's `go` (`PlannedTable.go`): its step there is done.
 A visit with `hold=False` (the Outfeed's unloading) ends after its time.

@@ -86,3 +86,21 @@ def test_a_layout_with_lanes_only_is_refused():
     g = RouteGraph(Layout(cols=3, rows=4, holes=frozenset({(2, 3)})), lab)
     with pytest.raises(ValueError, match="free route layout"):
         WindowedTable(g, SimDriver(g.layout, {}))
+
+
+def test_a_corner_with_its_inside_free_is_one_rounded_move():
+    done, sim, wt = drive({1: (660, 420, None)}, poses={1: (0.18, 0.18, 0.0)})
+    assert done[1][0] and sim.collisions == []
+    assert [c[2] for c in sim.commands] == ["blend"]                 # not two moves, stopping at the corner
+
+
+def test_no_corner_rounded_over_a_slot_another_shuttle_stands_on():
+    # the two slots inside the corners the way could take, each with a shuttle standing on it
+    poses = {1: (0.18, 0.18, 0.0), 2: (0.54, 0.30, 0.0), 3: (0.30, 0.30, 0.0)}
+    done, sim, wt = drive({1: (660, 420, None)}, poses=poses)
+    assert done[1][0] and sim.collisions == []
+    for c in sim.commands:
+        if c[2] == "blend":
+            boxes = c[3].boxes(GRAPH.layout)
+            swept = frozenset().union(*(GRAPH.layout.footprint_of(b) for b in boxes))
+            assert not swept & {(4, 2), (2, 2)}

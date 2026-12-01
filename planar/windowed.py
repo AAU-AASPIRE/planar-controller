@@ -184,7 +184,7 @@ class WindowedTable:
         if track is not None and track.running:
             s = track.running[-1]
             t0 = now + max(0.0, track.expected - (now - track.sent))
-            cells = frozenset().union(*[m.cells for m in track.running])
+            cells = frozenset().union(*[m.cells for m in track.running]) | track.extra   # (inside a corner)
             return s.to, s.rz, t0, Step(s.kind, track.running[0].frm, s.to, now, t0, s.rz, cells,
                                          direction=s.direction, sent=True)
         if track is not None and track.timeline.steps:

@@ -39,6 +39,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
+from .rounded_path import RoundedPath
 from .lines import LineError, Lines, LineSpec, Lane, _points
 from .mapf import Motion
 
@@ -277,6 +278,12 @@ class RouteGraph:
             place = self._owner.get(c, self._slot_name(c))      # (a dock: its own name)
             self._link(place, name)
             self._link(name, place)
+        if self.free:
+            # turned on a station's flyway, straight on into its queue there (no turning in a queue)
+            for c in sorted(cells):
+                q = self._owner.get(c)
+                if q is not None and self.places[q].kind == "queue":
+                    self._link(name, q)
 
     def _station(self, name, st):
         lay = self.layout
@@ -1030,14 +1037,18 @@ class Track:
     late_noted: float = 0.0    # the last time it was found late at a station
     again_at: float = None     # its move was stopped (an obstacle): sent again from then, the way clear
     faulted: str = ""          # the fault said (once)
+    blend: tuple = None        # a rounded corner in flight: (its path, the steps of its first leg)
+    extra: frozenset = frozenset()   # and the slots it sweeps beyond its steps' (inside the corner)
 
 
 class Executor:
     """Drives the shuttles through their routes by dependencies (see the module's description)."""
 
-    def __init__(self, graph, driver, timing=Timing(), on_event=None, late_s=REPLAN_LATE_S):
+    def __init__(self, graph, driver, timing=Timing(), on_event=None, late_s=REPLAN_LATE_S, blend=True):
         self.graph = graph
         self.late_s = late_s
+        # corners rounded where the driver can (a line, a quarter circle, a line, not stopping between)
+        self.blend = blend and getattr(driver, "supports_blended_moves", False)
         self.layout = graph.layout
         self.driver = driver
         self.timing = timing
@@ -1058,6 +1069,7 @@ class Executor:
                 track.target, track.sent, track.expected = old.target, old.sent, old.expected
                 track.origin, track.trail = old.origin, old.trail
                 track.again_at, track.faulted = old.again_at, old.faulted   # (a move stopped: still to send again)
+                track.blend, track.extra = old.blend, old.extra
             if old is not None and old.dwell_since is not None:
                 first = next((s for s in tl.steps if s.kind != "wait"), None)
                 cur = old.timeline.steps[old.k] if old.k < len(old.timeline.steps) else None
@@ -1142,6 +1154,7 @@ class Executor:
                 track.k = max(track.timeline.steps.index(s) for s in track.running) + 1
                 track.running = None
                 track.trail = None
+                track.blend, track.extra = None, frozenset()
             self._advance(xid, track, now)
 
     def _arrived(self, track, r):
@@ -1190,7 +1203,7 @@ class Executor:
             # a move, and the moves after it straight on that are ready too
             run = [s]
             j = track.k + 1
-            while j < len(steps) and self.graph.places[run[-1].to].kind in ("lane", "slot"):
+            while j < len(steps) and self.graph.places[run[-1].to].kind in ("lane", "slot", "queue"):
                 n = steps[j]
                 if n.kind == "wait" and self.ready(xid, j):
                     j += 1
@@ -1200,6 +1213,24 @@ class Executor:
                 run.append(n)
                 j += 1
             src = self.graph.places[s.frm]
+            corner = self._corner(xid, steps, run, j, now) if self.blend else None
+            if corner is not None:
+                run2, j2, path, extra = corner
+                try:
+                    expected = self.driver.move_blended(xid, path, self.timing.speed, self.timing.accel)
+                except Exception as e:  # noqa: BLE001 (refused: straight on, as without)
+                    self.on_event(now, xid, "refused", f"rounded corner: {e}")
+                else:
+                    for k in range(track.k, j2):
+                        if steps[k].kind == "wait":
+                            self.done.add((xid, k))
+                    track.running = run + run2
+                    track.target, track.sent, track.expected = path.end, now, expected
+                    track.origin = path.start
+                    track.trail = hull(self.layout.trail(path.start, path.corner),
+                                       self.layout.trail(path.corner, path.end))
+                    track.blend, track.extra = (path, run), extra
+                    return
             dst = self.graph.places[run[-1].to]
             ahead = self.layout.ahead((src.x, src.y), (dst.x, dst.y))
             if self._in_trail(xid, ahead, now):
@@ -1218,6 +1249,56 @@ class Executor:
             track.trail = self.layout.trail((src.x, src.y), (dst.x, dst.y))
             return
 
+    def _corner(self, xid, steps, run, j, now):
+        """The straight run ``run`` and the one after it at a right angle as one rounded move, if every step
+        of both is ready and the slots it sweeps beyond theirs (inside the corner) are no one else's: (the
+        second run, the step after it, the path, those slots), or None."""
+        g, lay = self.graph, self.layout
+        if j >= len(steps) or g.places[run[-1].to].kind not in ("lane", "slot"):
+            return None
+        d1, n = run[0].direction, steps[j]
+        if n.kind != "move" or not self.ready(xid, j) or d1 is None or n.direction is None:
+            return None
+        d2 = n.direction
+        if sorted(map(abs, d1)) != [0, 1] or sorted(map(abs, d2)) != [0, 1] or d1[0] * d2[0] + d1[1] * d2[1] != 0:
+            return None                            # axis-aligned legs at a right angle only
+        run2, k = [n], j + 1
+        while k < len(steps) and g.places[run2[-1].to].kind in ("lane", "slot"):
+            m = steps[k]
+            if m.kind != "move" or m.direction != d2 or not self.ready(xid, k):
+                break
+            run2.append(m)
+            k += 1
+        a, c, b = g.places[run[0].frm], g.places[run[-1].to], g.places[run2[-1].to]
+        radius = lay.pitch / 4
+        if radius > min(math.dist((a.x, a.y), (c.x, c.y)), math.dist((c.x, c.y), (b.x, b.y))) / 2:
+            return None
+        path = RoundedPath((a.x, a.y), (c.x, c.y), (b.x, b.y), radius)
+        boxes = path.boxes(lay, math.radians(run[0].rz))
+        cells = frozenset().union(*(lay.footprint_of(box) for box in boxes))
+        if not cells <= lay.cells:
+            return None
+        extra = cells - frozenset().union(*(m.cells for m in run + run2))
+        if extra and self._others_hold(xid, extra):
+            return None
+        if any(self._in_trail(xid, box, now) for box in boxes):
+            return None
+        return run2, k, path, extra
+
+    def _others_hold(self, xid, cells):
+        """Does another shuttle stand on, move through, or mean to use any of these slots?"""
+        for other, t in self.tracks.items():
+            if other == xid:
+                continue
+            if t.extra & cells or any(st.cells & cells for st in (t.running or [])):
+                return True
+            if any(st.cells & cells for st in t.timeline.steps[t.k:]):
+                return True
+        for other, r in getattr(self, "readings", {}).items():
+            if other != xid and self.layout.cells_in(self.layout.square(r.x, r.y)) & cells:
+                return True
+        return False
+
     def _in_trail(self, xid, box, now):
         """Is ``box`` in the trail of another's move with longer than ``TRAIL_WAIT_S`` to go: by the time its
         driver said, or by where it is (a shuttle may be slower than said)."""
@@ -1235,7 +1316,15 @@ class Executor:
         return False
 
     def _again(self, xid, track, r, now):
-        """A stopped move sent again (or a stopped turn), once the way is clear."""
+        """A stopped move sent again (or a stopped turn), once the way is clear. A rounded corner is sent
+        again straight: to its corner first if it stopped before the arc, else on to its end."""
+        if track.blend is not None:
+            path, first = track.blend
+            u = path.directions[0]
+            along = (r.x - path.start[0]) * u[0] + (r.y - path.start[1]) * u[1]
+            if along < path.leg_lengths[0] - path.radius:          # before the arc: the corner first
+                track.running, track.target = list(first), path.corner
+            track.blend = None
         if len(track.target) == 1:
             try:
                 track.expected = self.driver.rotate(xid, track.target[0])
@@ -1347,7 +1436,7 @@ class PlannedTable:
                 s = track.running[-1]
                 place, rz = s.to, s.rz
                 t0 = now + max(0.0, track.expected - (now - track.sent))
-                cells = frozenset().union(*[m.cells for m in track.running])
+                cells = frozenset().union(*[m.cells for m in track.running]) | track.extra
                 first = [Step(s.kind, track.running[0].frm, place, now, t0, rz, cells, direction=s.direction, sent=True)]
                 fixed.append((xid, cells, now, t0))
             elif track is not None:
