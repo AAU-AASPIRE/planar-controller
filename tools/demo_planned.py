@@ -117,9 +117,10 @@ def draw_graph(ax, g, faint=False):
     for name, st in g.stations.items():
         x, y = xy(g, st.dock)
         ax.add_patch(Rectangle((x - 50, y - 50), 100, 100, facecolor="white", edgecolor=INK, lw=1.4, zorder=3))
-        a = math.radians(st.rz + 90)        # the side of the shuttle that faces the module
-        ax.annotate("", (x + 34 * math.cos(a), y + 34 * math.sin(a)), (x, y),
-                    arrowprops=dict(arrowstyle="-|>", color=INK, lw=1.4), zorder=4)
+        if st.rz is not None:                 # an arrow: the side of the shuttle that faces the module
+            a = math.radians(st.rz + 90)
+            ax.annotate("", (x + 34 * math.cos(a), y + 34 * math.sin(a)), (x, y),
+                        arrowprops=dict(arrowstyle="-|>", color=INK, lw=1.4), zorder=4)
         for q in st.queue:
             qx, qy = xy(g, q)
             ax.add_patch(Rectangle((qx - 40, qy - 40), 80, 80, facecolor="white", edgecolor=INK2, lw=0.9,
@@ -441,7 +442,10 @@ class LiveView:
             self.trail[xid].set_data([p[1] for p in pts], [p[2] for p in pts])
             track = table.executor.tracks.get(xid)
             line = [(x, y)]
-            if track is not None:
+            ways = getattr(table, "ways", None)       # a table that is not planned mode's: its own way ahead
+            if ways is not None:
+                line += ways.get(xid, [])
+            elif track is not None:
                 for s in track.timeline.steps[track.k:]:
                     if s.kind == "move":
                         line.append(xy(g, s.to))

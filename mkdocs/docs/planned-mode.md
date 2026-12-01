@@ -14,6 +14,22 @@ The table has two modes:
 Planned mode is a library with a demo so far. It is not yet behind the OPC UA interface, and
 `python -m planar` does not run it.
 
+**Status (1 Dec 2026): the space-time planning below is experimental.** With the product agents in
+the loop (aaspire-mas's transport agent) on Planar Motor's simulator, it got stuck. Each plan routes
+every shuttle through all its remaining stations and home, against times that are always somewhat off.
+When one of those long routes cannot be found, that shuttle is held where it stands, and nothing
+guarantees it ever moves again.
+
+The line therefore runs the other way (aaspire-mas `planar_port.CoordinatedTablePort`):
+
+- The agents decide who goes where and in which order (their bookings).
+- The transport agent only sequences the shuttles: to a station's dock when it is free and the shuttle
+  is next there, else into its queue, else wait.
+- This controller's reactive coordinator (LaCAM with PIBT) finds every path.
+
+On the simulator that ran six units on three shuttles in 88 s, every shuttle back in the Infeed's queue.
+The route graph below is still what the stations, queues and travel times come from.
+
 ## The route graph
 
 A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/*.json`, mm and degrees):
@@ -31,7 +47,7 @@ A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/
 | Turn spots | Only at a flyway's centre, where the PMC turns a shuttle. A turn takes the whole flyway (its four slots) while it lasts, and is reserved like a move. Put turn spots off the lanes where the table allows: then a turn blocks no through traffic. The lab's layout has both inside its ring. A turn spot may also be crossed without turning (a shortcut through the middle). |
 | Docks | A station's transfer point (`[x, y, rz]`), never on a lane: a shuttle held there would block it. A shuttle has the station's orientation there. |
 | Queues | Fixed places before a dock, the one next to it first. Only shuttles visiting that station enter them. They are joined only at the tail and move only forward: first come, first served, no overtaking, no turning (a shuttle turns before it joins). |
-| Waiting | Unlimited at docks, in queues and on plain slots. On a lane slot at most 3 s, on a turn spot at most 1 s (`WAIT_LIMIT_S`). A station with no queue (the fillers side by side) is waited for elsewhere: at the station before, or going round. |
+| Waiting | Unlimited at docks, in queues, on plain slots and on lane slots: a shuttle waits where it is rather than go round the ring (the others are routed around it). On a turn spot at most 1 s (`WAIT_LIMIT_S`). A station with no queue (the fillers side by side) is waited for at the station before, or on the lane. |
 | Links | An `entry` or `exit` point that is not a lane slot, dock or queue becomes a slot of its own. The lab's Outfeed exits to one, which leads into the Infeed's queue. |
 
 `RouteGraph.describe()` prints it. Example: the lab's table (`config/routes/lab.json`): arrows are lane
