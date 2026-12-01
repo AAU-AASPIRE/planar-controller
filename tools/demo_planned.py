@@ -41,10 +41,14 @@ from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle  # no
 from planar.layout import Layout  # noqa: E402
 from planar.planned import Order, PlannedTable, Planner, Request, RouteGraph, Visit, conflicts  # noqa: E402
 
-TABLES = {
-    "lab": (Layout(cols=3, rows=4, holes=frozenset({(2, 3)})), ROOT / "config" / "routes" / "lab.json"),
-    "sim": (Layout(cols=4, rows=3, holes=frozenset({(2, 1)})), ROOT / "config" / "routes" / "sim.json"),
-}
+def _table(name):
+    """A route layout and the table it says it is for."""
+    from planar.planned import layout_of
+    path = ROOT / "config" / "routes" / f"{name}.json"
+    return layout_of(json.loads(path.read_text(encoding="utf-8"))), path
+
+
+TABLES = {name: _table(name) for name in ("lab", "sim", "sim-full")}
 # the reference categorical palette, in its fixed order (one hue per shuttle)
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK2, GRID, FLYWAY = "#191919", "#666666", "#d9d9d9", "#f2f2f2"
