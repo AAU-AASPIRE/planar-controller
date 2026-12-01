@@ -160,17 +160,34 @@ def test_a_higher_priority_goes_first_at_a_shared_station():
     assert far_first[1] < far_first[2] and far_first[1] < near_first[1]
 
 
-def test_the_one_ahead_in_a_queue_gives_way_to_a_priority_behind_it_after_the_queue():
-    """The unit behind in the Infeed's queue cannot overtake there: the one ahead goes through the
-    Infeed first, then waits out of the way so that the one behind, above it, is filled first."""
+def test_in_a_queue_first_come_first_served_whatever_the_priority():
+    """The unit behind in the Infeed's queue, though above, is routed after the one ahead of it: routed
+    first, it would be routed through the one ahead, which can leave the queue only forward."""
     g = graph()
     visits = lambda: [Visit("Infeed", 1.0), Visit("Filling", 5.0), Visit("Outfeed", 1.0, hold=False)]
     reqs = [Request(1, 1, "D:Infeed", 0.0, visits(), end="Infeed"),
-            Request(2, 0, "Q:Infeed:1", 0.0, visits(), end="Infeed")]
+            Request(2, 0, "Q:Infeed:1", 0.0, visits(), end="Infeed"),
+            Request(3, 2, "Q:Infeed:2", 0.0, visits(), end="Infeed")]
     out, failed = Planner(g).plan(reqs)
     assert not failed
     at = lambda x, name: next(b for v, a, b, c in out[x].visits() if v.station == name)
-    assert at(1, "Infeed") < at(2, "Infeed") and at(2, "Filling") < at(1, "Filling")
+    assert at(1, "Infeed") < at(2, "Infeed") < at(3, "Infeed")
+    assert at(1, "Filling") < at(2, "Filling") < at(3, "Filling")
+    assert not [c for a, b in itertools.combinations(out.values(), 2) for c in conflicts(a, b)]
+
+
+def test_one_coming_back_joins_the_end_queue_behind_the_shuttles_parked_there():
+    """Shuttles with nothing to do stand in the Infeed's queue; one coming back from the Outfeed ends
+    behind them, and a parked one moves up only to behind where the one parked ahead of it stands (further
+    at a later plan)."""
+    g = graph()
+    reqs = [Request(1, 0, "D:Outfeed", 0.0, [], end="Infeed"),
+            Request(2, 1, "Q:Infeed:2", 0.0, [], end="Infeed"),
+            Request(3, 2, "Q:Infeed:3", 0.0, [], end="Infeed")]
+    out, failed = Planner(g).plan(reqs)
+    assert not failed
+    ends = {x: tl.steps[-1].to for x, tl in out.items()}
+    assert ends == {1: "Q:Infeed:4", 2: "D:Infeed", 3: "Q:Infeed:3"}
 
 
 # --- executing -----------------------------------------------------------------------------------

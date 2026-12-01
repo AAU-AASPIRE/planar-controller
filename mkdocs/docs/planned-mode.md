@@ -64,8 +64,13 @@ safe intervals, SIPP):
   at its next station, then 1.5 s to get out. The ones above it may plan to use the place after that.
 - One that then cannot be routed is moved to the front and all are routed again. Its priority is raised for
   that plan only; the routes with the fewest left unrouted are kept.
+- Shuttles standing in the same station's queue or dock are routed front first, whatever their priority.
+  One behind cannot get past one ahead, so routing it first would route it through the one ahead.
 - After its last station a shuttle ends in its `end` station's queue, as far forward as it can get to. On
-  the lab table that is the Infeed's.
+  the lab table that is the Infeed's. First come, first served there too: a shuttle coming back ends
+  behind the shuttles parked there with nothing to do, and a parked one moves up only to behind the one
+  parked ahead of it (further at a later plan).
+- A route that does not get through its stations is not tried again with another end place.
 - The search keeps, for each place, heading and free time window, only the earliest arrival: a later one
   could not do better, since it may wait there as long as it likes. Where waiting is limited (a lane slot,
   a turn spot) that is not so. A later arrival may leave later, as a shuttle going round for a busy

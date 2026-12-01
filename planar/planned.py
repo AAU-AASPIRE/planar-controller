@@ -552,10 +552,15 @@ class Planner:
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
         flight). alone: each routed as if the others were not there (to compare: ``conflicts``).
 
+        Shuttles standing in the same station's queue (or dock) are routed front first, whatever their
+        priority: one behind cannot get past one ahead, so it must not be routed through it (first come,
+        first served).
+
         One that cannot be routed around those above it (boxed in where it stands, say, or on its way into
         a place they were routed through) is routed first, and all again: its priority is raised for this
         plan. The routes with the fewest left unrouted are kept."""
-        order = sorted(requests, key=lambda r: (r.priority, r.xid))
+        order = self._queue_first(sorted(requests, key=lambda r: (r.priority, r.xid)))
+        self._parked = self._parked_in(requests)
         if alone:
             return self._plan(order, fixed, alone=True)
         best = None
@@ -565,8 +570,31 @@ class Planner:
                 best = (out, failed)
             if not failed or failed[0] is order[0]:
                 break
-            order = [failed[0]] + [r for r in order if r is not failed[0]]
+            order = self._queue_first([failed[0]] + [r for r in order if r is not failed[0]])
         return best
+
+    def _queue_first(self, order):
+        """``order`` with each shuttle standing in a station's queue or dock after those ahead of it there."""
+        where = {}
+        for st in self.graph.stations.values():
+            for rank, name in enumerate((st.dock,) + st.queue):
+                where[name] = (st.name, rank)
+        at = {r.xid: where[r.start] for r in order if r.start in where}
+        out, placed = [], set()
+
+        def place(r):
+            if r.xid in placed:
+                return
+            placed.add(r.xid)
+            if r.xid in at:
+                station, rank = at[r.xid]
+                for o in sorted((o for o in order if o.xid in at and at[o.xid][0] == station and at[o.xid][1] < rank),
+                                key=lambda o: at[o.xid][1]):
+                    place(o)
+            out.append(r)
+        for r in order:
+            place(r)
+        return out
 
     def _held(self, r):
         """Until when a shuttle not yet routed holds where it stands: its step there if it is at the
@@ -601,14 +629,36 @@ class Planner:
                 res.add_timeline(tl)
         return out, failed
 
+    def _parked_in(self, requests):
+        """{xid: (station, rank)}: the shuttles with nothing to do standing in their end station's dock (rank
+        0) or queue (rank k: its k-th place)."""
+        parked = {}
+        for r in requests:
+            st = self.graph.stations.get(r.end) if r.end else None
+            if st is None or r.visits:
+                continue
+            chain = (st.dock,) + st.queue
+            if r.start in chain:
+                parked[r.xid] = (r.end, chain.index(r.start))
+        return parked
+
     def _end_places(self, req, res):
         """The end station's places free for ever from some time on, as far forward as can be first (its
-        dock, then its queue from the front): where it may stop."""
+        dock, then its queue from the front): where it may stop. First come, first served: not ahead of a
+        shuttle parked there already (one coming back joins behind them; a parked one moves up only to the
+        one parked ahead of it)."""
         st = self.graph.stations.get(req.end)
         if st is None:
             raise PlanError(f"xbot {req.xid}: no station {req.end}")
+        parked = getattr(self, "_parked", {})
+        mine = parked.get(req.xid)
+        ahead = [rank for xid, (station, rank) in parked.items()
+                 if xid != req.xid and station == req.end and (mine is None or rank < mine[1])]
+        behind = max(ahead, default=-1)
         found = []
-        for name in (st.dock,) + st.queue:
+        for rank, name in enumerate((st.dock,) + st.queue):
+            if rank <= behind:
+                continue
             iv = res.safe_intervals(self.graph.places[name].cells, req.xid, req.t0)
             if iv and iv[-1][1] == INF:
                 found.append(name)
@@ -629,6 +679,8 @@ class Planner:
             tl = self._route(req, res, goal)
             if tl is not None:
                 return tl
+            if self._furthest < len(req.visits):
+                break                       # it did not get through its stations: another end will not help
         return None
 
     def _route(self, req, res, goal):
@@ -661,6 +713,7 @@ class Planner:
                 intervals[place] = res.safe_intervals(g.places[place].cells, req.xid, req.t0)
             return intervals[place]
 
+        self._furthest = 0                  # the furthest leg the search got to
         start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
         if start_iv is None:
             return None
@@ -680,6 +733,7 @@ class Planner:
             if t > best.get(state, INF) or f == INF:
                 continue
             place, hd, leg, direction, iv, _ = state
+            self._furthest = max(self._furthest, leg)
             if leg == n and (goal is None or place == goal) and iv[1] == INF:
                 self.expanded += expanded
                 return self._timeline(req, state, parent, best, visits)
