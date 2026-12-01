@@ -514,13 +514,21 @@ class LiveView:
         ax.spines["bottom"].set_color(GRID)
         ax.set_title("At the stations: done (filled), planned (outline); lines: re-plans", fontsize=9, color=INK, loc="left")
 
-    def finish(self, out, hold_s=900):
+    def finish(self, out, hold_s=900, outcome=None):
+        """The run over: says so in the window (``outcome``: how it ended), saves it, and keeps it open until
+        it is closed (``hold_s`` at most). The table is no longer driven by then."""
+        if outcome:
+            self.title.set_text(outcome)
+            self.title.set_fontweight("bold")
+            self.fig.canvas.manager.set_window_title(f"Planned mode: {outcome}")
+            self.fig.canvas.draw_idle()
+            self.fig.canvas.flush_events()
         self.fig.savefig(out / "live-final.png", dpi=150, bbox_inches="tight")
         if self.frames:
             self.frames[0].save(out / "live.gif", save_all=True, append_images=self.frames[1:], duration=500, loop=0,
                                 optimize=True)
             print(f"live.gif: {len(self.frames)} frames", flush=True)
-        print("the window stays open until it is closed", flush=True)
+        print("the run is over; the window stays open until it is closed", flush=True)
         t0 = time.monotonic()
         while plt.fignum_exists(self.fig.number) and time.monotonic() - t0 < hold_s:
             plt.pause(0.2)
