@@ -21,8 +21,8 @@ A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/
 ```json
 {"lanes": [{"name": "ring", "points": [[180, 180], [180, 780], ...], "oneWay": true}],
  "turnSpots": [[360, 360], [360, 600]],
- "stations": {"Filling": {"dock": [60, 540, 90], "queue": [[60, 420], [60, 300]],
-                          "entry": [[180, 300]], "exit": [[180, 540]]}, ...}}
+ "stations": {"Inspection": {"dock": [660, 420, -90], "queue": [[660, 540], [660, 660]],
+                             "entry": [[540, 660]], "exit": [[540, 420]]}, ...}}
 ```
 
 | | Rule |
@@ -31,19 +31,22 @@ A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/
 | Turn spots | Only at a flyway's centre, where the PMC turns a shuttle. A turn takes the whole flyway (its four slots) while it lasts, and is reserved like a move. Put turn spots off the lanes where the table allows: then a turn blocks no through traffic. The lab's layout has both inside its ring. A turn spot may also be crossed without turning (a shortcut through the middle). |
 | Docks | A station's transfer point (`[x, y, rz]`), never on a lane: a shuttle held there would block it. A shuttle has the station's orientation there. |
 | Queues | Fixed places before a dock, the one next to it first. Only shuttles visiting that station enter them. They are joined only at the tail and move only forward: first come, first served, no overtaking, no turning (a shuttle turns before it joins). |
-| Waiting | Unlimited at docks, in queues and on plain slots. On a lane slot at most 3 s, on a turn spot at most 1 s (`WAIT_LIMIT_S`). |
+| Waiting | Unlimited at docks, in queues and on plain slots. On a lane slot at most 3 s, on a turn spot at most 1 s (`WAIT_LIMIT_S`). A station with no queue (the fillers side by side) is waited for elsewhere: at the station before, or going round. |
 | Links | An `entry` or `exit` point that is not a lane slot, dock or queue becomes a slot of its own. The lab's Outfeed exits to one, which leads into the Infeed's queue. |
 
 `RouteGraph.describe()` prints it. Example: the lab's table (`config/routes/lab.json`): arrows are lane
-directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, `.` the missing flyway.
+directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, `.` the missing flyway. The
+stations, in the order a unit visits them: the Infeed (bottom left), the two fillers side by side on the
+left edge (a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom
+right).
 
 ```
 1D1D..
 2>>v..
 3^T>v2
-D^TTv1
-1^TTvD
-2^TTv2
+4^TTv1
+D^TTvD
+D^TTv2
 D^<<<1
 1234sD
 ```
@@ -61,12 +64,16 @@ safe intervals, SIPP):
   at its next station, then 1.5 s to get out. The ones above it may plan to use the place after that.
 - One that then cannot be routed is moved to the front and all are routed again. Its priority is raised for
   that plan only; the routes with the fewest left unrouted are kept.
-- After its last station a shuttle ends in its `end` station's queue, as far forward as is free. On the lab
-  table that is the Infeed's.
+- After its last station a shuttle ends in its `end` station's queue, as far forward as it can get to. On
+  the lab table that is the Infeed's.
+- The search keeps, for each place, heading and free time window, only the earliest arrival: a later one
+  could not do better, since it may wait there as long as it likes. Where waiting is limited (a lane slot,
+  a turn spot) that is not so. A later arrival may leave later, as a shuttle going round for a busy
+  station must, so there arrivals a second (`WHEN_S`) apart are kept apart.
 
 `conflicts(a, b)` compares two routes in time: the slots both hold at overlapping times. On the lab's table,
-five units' plans routed each as if alone overlap 316 times between all 10 pairs. Routed together, they
-do not overlap, and planning takes about 40 ms.
+five units' plans routed each as if alone overlap 530 times between all 10 pairs. Routed together, they
+do not overlap, and planning takes about 0.3 s (40 ms when every station had a queue to wait in).
 
 Times come from the coordinator's motion model: 0.5 m/s, 2 m/s², a turn at 3 rad/s. A straight run costs
 one acceleration, not one per slot.
@@ -120,7 +127,7 @@ why (which shuttle is late at which station), and whose finish times it moved an
 in the demo are fixed; no agents negotiate them yet.
 
 Each shuttle carries one unit through Infeed, a filler (alternately Filling and Filling2), Stoppering,
-Capping and Outfeed, then goes back to the Infeed's queue. The demo plays the stations: each sends go
+Capping, Inspection and Outfeed, then goes back to the Infeed's queue. The demo plays the stations: each sends go
 after its step's time. It writes four figures: the route graph, the routes in (x, y, t) made alone and
 together, a timeline of each unit's stations (planned and as executed, with the re-plans), and each
 shuttle's trajectory. On the PMC (`--driver pmc`) it first brings the xbots to the Infeed's queue with

@@ -6,7 +6,7 @@
     python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live
 
 Each shuttle carries one unit: Infeed, a filler (alternately Filling and Filling2, as the product agents
-would choose), Stoppering, Capping, Outfeed, back to the Infeed's queue. --tour: every station instead,
+would choose), Stoppering, Capping, Inspection, Outfeed, back to the Infeed's queue. --tour: every station instead,
 clockwise round the table from the Infeed. --rounds: that many units per shuttle, one after the other (a
 new plan submitted each time a shuttle is back in the Infeed's queue). The stations send go after their
 step's time (a filler: its booked time times --slow, give or take 10 %). --live: a window shows the run as
@@ -50,15 +50,16 @@ SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a
 INK, INK2, GRID, FLYWAY = "#191919", "#666666", "#d9d9d9", "#f2f2f2"
 LANE = "#008a17"           # the lanes in the live view
 FILLERS = ["Filling", "Filling2"]
-SHORT = {"Infeed": "In", "Filling": "Fill", "Filling2": "Fill2", "Stoppering": "Stop", "Capping": "Cap", "Outfeed": "Out"}
+SHORT = {"Infeed": "In", "Filling": "Fill", "Filling2": "Fill2", "Stoppering": "Stop", "Capping": "Cap", "Inspection": "Insp",
+         "Outfeed": "Out"}
 
 
-TIMES = {"Infeed": 2.0, "Stoppering": 3.0, "Capping": 3.0, "Outfeed": 2.0}
+TIMES = {"Infeed": 2.0, "Stoppering": 3.0, "Capping": 3.0, "Inspection": 2.0, "Outfeed": 2.0}
 
 
 def vial(k, fill_s, holds=True):
     return [Visit("Infeed", 2.0), Visit(FILLERS[k % 2], fill_s), Visit("Stoppering", 3.0), Visit("Capping", 3.0),
-            Visit("Outfeed", 2.0, hold=False)]
+            Visit("Inspection", 2.0), Visit("Outfeed", 2.0, hold=False)]
 
 
 def clockwise(g):
