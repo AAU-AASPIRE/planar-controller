@@ -1,0 +1,21 @@
+{
+  "comment": "Planar Motor's simulation tool's table (4 x 3 flyways, flyway (2, 1) missing) in planned mode, the lab's stations laid out on it: a one-way ring clockwise round the hole, one turn spot inside it, docks on the edge with their queues before them. Shuttles start in the Infeed's queue along the bottom edge and go back to it from the Outfeed.",
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
+  ],
+  "turnSpots": [[360, 360]],
+  "stations": {
+    "Infeed":     {"dock": [60, 180, 0],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60], [540, 60], [660, 60]],
+                   "entry": [[780, 60]], "exit": [[180, 180]]},
+    "Filling":    {"dock": [60, 420, 90],   "queue": [[60, 300]],
+                   "entry": [[180, 300]], "exit": [[180, 420]]},
+    "Stoppering": {"dock": [180, 660, 0],   "queue": [[60, 660], [60, 540]],
+                   "entry": [[180, 540]], "exit": [[180, 540], [300, 660]]},
+    "Capping":    {"dock": [420, 660, 0],   "queue": [[300, 660]],
+                   "entry": [[300, 540]], "exit": [[420, 540]]},
+    "Filling2":   {"dock": [900, 300, -90], "queue": [[900, 420], [900, 540]],
+                   "entry": [[780, 540]], "exit": [[780, 300]]},
+    "Outfeed":    {"dock": [900, 60, 0],    "queue": [[900, 180]],
+                   "entry": [[780, 180]], "exit": [[780, 60]]}
+  }
+}
