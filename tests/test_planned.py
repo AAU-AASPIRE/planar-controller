@@ -237,3 +237,14 @@ def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
     assert [d for _, _, d in line.events(3, "arrived")] == ["Infeed", "Filling", "Outfeed"]
     for xid in (1, 2, 4, 5):
         assert [d for _, _, d in line.events(xid, "arrived")][-1] == "Outfeed"
+
+
+def test_a_route_layout_says_its_table_and_is_refused_on_another():
+    from planar.planned import layout_of, table_of
+    for name in ("lab", "sim", "sim-full"):
+        spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
+        RouteGraph(layout_of(spec), spec)                       # fits the table it says
+    holed = json.loads((ROOT / "config" / "routes" / "sim.json").read_text(encoding="utf-8"))
+    assert table_of(holed) == (4, 3, frozenset({(2, 1)}))
+    with pytest.raises(LineError, match="is for a table of 4 x 3 flyways"):
+        RouteGraph(Layout(cols=4, rows=3), holed)               # the full table: the hole's layout refused

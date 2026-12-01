@@ -114,6 +114,20 @@ def load_spec(source):
         raise LineError(f"the route layout is not JSON: {e}") from None
 
 
+def table_of(spec) -> tuple:
+    """The table a route layout is for, from its ``table`` (``{"cols", "rows", "holes": [[c, r], ...]}``):
+    (columns, rows, the missing flyways)."""
+    t = spec["table"]
+    return int(t["cols"]), int(t["rows"]), frozenset(tuple(h) for h in t.get("holes", []))
+
+
+def layout_of(spec):
+    """The ``Layout`` a route layout is for."""
+    from .layout import Layout
+    cols, rows, holes = table_of(spec)
+    return Layout(cols=cols, rows=rows, holes=holes)
+
+
 class RouteGraph:
     """The directed route graph of a table (``Layout``) and a route layout (``spec``)::
 
@@ -138,9 +152,15 @@ class RouteGraph:
         self.stations = {}
         self._by_xy = {}
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
-        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment"}
+        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table"}
         if unknown:
             raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
+        if "table" in spec and table_of(spec) != (layout.cols, layout.rows, frozenset(layout.holes)):
+            cols, rows, holes = table_of(spec)
+            raise LineError(f"the route layout is for a table of {cols} x {rows} flyways"
+                            f"{', ' + str(sorted(holes)) + ' missing' if holes else ', none missing'}; this table is "
+                            f"{layout.cols} x {layout.rows}"
+                            f"{', ' + str(sorted(layout.holes)) + ' missing' if layout.holes else ', none missing'}")
         lanes = []
         for k, lane in enumerate(spec.get("lanes") or []):
             name = str(lane.get("name", f"lane {k + 1}"))

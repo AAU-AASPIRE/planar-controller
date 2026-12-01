@@ -1,5 +1,6 @@
 {
   "comment": "The lab's 3 x 4 flyway table (720 x 960 mm, flyway (2, 3) missing) in planned mode. A one-way ring clockwise, two turn spots inside it. Stations on the edges in the order a unit visits them: the Infeed (bottom left), the two fillers side by side right after it (left edge; a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right), each dock with its queue before it along the edge. Shuttles start in the Infeed's queue, and go back to it from the Outfeed. The Infeed and the Outfeed are points of the line with no module: a shuttle may stand there turned any way (rz null).",
+  "table": {"cols": 3, "rows": 4, "holes": [[2, 3]]},
   "lanes": [
     {"name": "ring", "points": [[180, 180], [180, 780], [420, 780], [420, 660], [540, 660], [540, 180], [180, 180]], "oneWay": true}
   ],

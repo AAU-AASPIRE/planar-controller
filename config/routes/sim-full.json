@@ -1,0 +1,22 @@
+{
+  "comment": "Planar Motor's simulation tool's table with every flyway (4 x 3 flyways, 960 x 720 mm). The stations as on the table with the hole (sim.json): the Infeed (bottom left), the two fillers side by side after it (left edge), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right), each with its queue; a one-way ring round the middle. The middle is free: the controller's planner takes paths through it, and the shuttles wait there out of the way (the transport agent's buffers). The Infeed and the Outfeed may be stood on turned any way.",
+  "table": {"cols": 4, "rows": 3, "holes": []},
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
+  ],
+  "turnSpots": [[360, 360], [600, 600], [840, 600], [600, 120]],
+  "stations": {
+    "Infeed":     {"dock": [60, 180, null],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60], [540, 60], [660, 60]],
+                   "entry": [[780, 60]], "exit": [[180, 180]]},
+    "Filling":    {"dock": [60, 300, 90],   "entry": [[180, 300]], "exit": [[180, 300]]},
+    "Filling2":   {"dock": [60, 420, 90],   "entry": [[180, 420]], "exit": [[180, 420]]},
+    "Stoppering": {"dock": [180, 660, 0],   "queue": [[60, 660], [60, 540]],
+                   "entry": [[180, 540]], "exit": [[180, 540], [300, 660]]},
+    "Capping":    {"dock": [420, 660, 0],   "queue": [[300, 660]],
+                   "entry": [[300, 540]], "exit": [[420, 540]]},
+    "Inspection": {"dock": [900, 420, -90], "queue": [[900, 540]],
+                   "entry": [[780, 540]], "exit": [[780, 420]]},
+    "Outfeed":    {"dock": [900, 60, null],    "queue": [[900, 180]],
+                   "entry": [[780, 180]], "exit": [[780, 60]]}
+  }
+}

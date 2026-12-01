@@ -1,5 +1,6 @@
 {
   "comment": "Planar Motor's simulation tool's table (4 x 3 flyways, flyway (2, 1) missing) in planned mode. A one-way ring clockwise round the hole. Stations on the edges in the order a unit visits them: the Infeed (bottom left), the two fillers side by side right after it (left edge; a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right). A turn spot inside the ring, free of traffic, and three where the ring passes, used when no other shuttle needs them then. Shuttles start in the Infeed's queue along the bottom edge and go back to it from the Outfeed. The Infeed and the Outfeed are points of the line with no module: a shuttle may stand there turned any way (rz null), so it need not turn on its way to them.",
+  "table": {"cols": 4, "rows": 3, "holes": [[2, 1]]},
   "lanes": [
     {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
   ],
