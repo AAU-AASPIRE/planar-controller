@@ -1,0 +1,1112 @@
+"""Planned mode: the table plans every shuttle's route in space and time from the plans the product
+agents negotiated. Geometry in metres and seconds here; the route layout is given in mm and degrees.
+
+In the reactive mode (the coordinator) a product agent sends its shuttle to a position when its step is
+due, and the table finds paths for the goals it has at that moment. In the planned mode the transport
+agent hands the table each unit's plan: the stations it visits in order, when each is booked and for how
+long, and the unit's priority. The table routes all of them ahead:
+
+* **The route graph** (``RouteGraph``) is directed, in XY: the lanes (one-way or both ways), each
+  station's dock and queue, and the turn spots. A shuttle moves only along it: on a lane in its
+  direction; into a station's queue only at the queue's tail and only to visit that station; forward in
+  the queue to the dock; out of the dock onto a lane or straight into the next station's queue.
+* **Turns** happen only on a turn spot, a flyway's centre. A turn takes the whole flyway (its four
+  slots) while it lasts, so it is planned and reserved like a move; put turn spots off the lanes where
+  the table allows, and the planner keeps a turn on a lane short of the traffic it would block.
+* **Queues** grow from a station along fixed places: first come first served, no overtaking, no turning
+  in a queue (a shuttle turns to the station's orientation before it joins), only shuttles that visit
+  the station. Waiting is for docks, queues and plain slots: on a lane slot a plan waits at most
+  ``WAIT_LIMIT_S['lane']``, on a turn spot at most ``WAIT_LIMIT_S['spot']``.
+* **Plans in time** (``Planner``): the plans are routed one at a time in priority order (prioritized
+  planning with safe intervals, SIPP). A route is a list of timed steps, each holding the slots it
+  sweeps; a plan of lower priority is routed around the reservations of the ones above it.
+  ``conflicts`` compares two routes in time: the slots both hold at overlapping times.
+* **Executed by dependencies** (``Executor``): the times are estimates. A shuttle takes a step once every
+  shuttle planned to hold the step's slots before it has left them (an action dependency graph), so a
+  late step delays the steps behind it but never makes a collision. At a station a shuttle waits for the
+  product agent's ``go`` (its step there done) before it leaves.
+* **Re-planned** (``PlannedTable``): a new or changed plan, a reroute (a step failed: to the Outfeed or a
+  reject place) or a shuttle late by more than ``replan_late_s`` at a station routes every plan again
+  from where the shuttles are; a move in flight finishes first.
+"""
+
+import heapq
+import itertools
+import json
+import logging
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
+from .lines import LineError, Lines, LineSpec, Lane, _points
+from .mapf import Motion
+
+log = logging.getLogger(__name__)
+
+INF = math.inf
+MARGIN_S = 0.15            # reservations of two shuttles on a slot are kept this far apart in time
+TURN_SETTLE_S = 0.1        # added to a turn's time
+WAIT_LIMIT_S = {"lane": 3.0, "spot": 1.0}   # the longest a plan keeps a shuttle waiting there
+REPLAN_LATE_S = 2.0        # a shuttle this late at a station: every plan routed again
+HOLD_EXTRA_S = 2.0         # a station late: its step assumed to take this much longer each time
+STATIC_S = 1.5             # a shuttle not yet routed holds where it stands at least this long
+NODE_LIMIT = 200_000       # states one route's search may expand
+TRAIL_WAIT_S = 0.4         # as the coordinator: not into the trail of a move with longer than this to go
+HEADINGS = (0.0, 90.0, 180.0, -90.0)
+
+
+def heading(rz_deg):
+    """The index of the nearest quarter turn (0: 0 deg, 1: 90, 2: 180, 3: -90)."""
+    return round(rz_deg / 90.0) % 4
+
+
+class PlanError(ValueError):
+    """A plan the table cannot route (a station it does not know, a shuttle off the route graph)."""
+
+
+# --- the route graph ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Place:
+    """Where a shuttle can be: a slot (on a lane or not), a turn spot, a station's dock or queue place."""
+    name: str
+    kind: str                  # lane, slot, spot, dock, queue
+    x: float
+    y: float
+    cells: frozenset           # the slots a shuttle there covers
+    station: str | None = None  # a dock's or queue place's: only shuttles visiting that station
+    rz: float | None = None    # a dock's: the orientation a shuttle has there (degrees)
+    rank: int = 0              # a queue place's: 1 next to the dock, 2 behind it, ...
+
+
+@dataclass(frozen=True)
+class Edge:
+    """A move from one place to another along the graph."""
+    frm: str
+    to: str
+    distance: float
+    direction: tuple           # unit vector, rounded
+    cells: frozenset           # the slots the move sweeps
+
+
+@dataclass(frozen=True)
+class Station:
+    name: str
+    dock: str                  # its dock's place
+    queue: tuple               # its queue's places, the one next to the dock first
+    rz: float                  # degrees
+
+
+def load_spec(source):
+    """A route layout from a file or JSON text: {"lanes", "turnSpots", "stations"} in mm and degrees."""
+    text = source
+    if not source.lstrip().startswith("{"):
+        with open(source, encoding="utf-8-sig") as f:
+            text = f.read()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise LineError(f"the route layout is not JSON: {e}") from None
+
+
+class RouteGraph:
+    """The directed route graph of a table (``Layout``) and a route layout (``spec``)::
+
+        {"lanes": [{"name", "points": [[x, y], ...], "oneWay"}],
+         "turnSpots": [[x, y], ...],                         # flyway centres
+         "stations": {"<name>": {"dock": [x, y, rz], "queue": [[x, y], ...],   # next to the dock first
+                                 "entry": [[x, y], ...], "exit": [[x, y], ...]}}}
+
+    ``entry``: the places a shuttle joins the queue's tail (or the dock, without a queue) from; ``exit``:
+    the places it leaves the dock to. Either may be a lane slot, another station's dock or queue tail, or
+    a slot of neither (a link of its own: say, from the Outfeed to the Infeed's queue). LineError if the
+    layout does not fit the table or a station cannot be reached from another.
+    """
+
+    def __init__(self, layout, spec):
+        if isinstance(spec, str):
+            spec = load_spec(spec)
+        self.layout = layout
+        self.spec = spec
+        self.places = {}
+        self.out = defaultdict(list)
+        self.stations = {}
+        self._by_xy = {}
+        self._owner = {}       # slot: the place that has it (lanes, queues, docks)
+        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment"}
+        if unknown:
+            raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
+        lanes = []
+        for k, lane in enumerate(spec.get("lanes") or []):
+            name = str(lane.get("name", f"lane {k + 1}"))
+            lanes.append(Lane(name, _points(lane.get("points"), f"{name}: points", 2), bool(lane.get("oneWay", False))))
+        if not lanes:
+            raise LineError("the route layout: lanes, at least one")
+        self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), layout)
+        for _, cells in self.lines.lanes:
+            for c in cells:
+                if c not in self._owner:
+                    self._add(Place(self._slot_name(c), "lane", *layout.center(c), frozenset([c])))
+        for lane, cells in self.lines.lanes:
+            for a, b in zip(cells, cells[1:]):
+                self._link(self._slot_name(a), self._slot_name(b))
+                if not lane.one_way:
+                    self._link(self._slot_name(b), self._slot_name(a))
+        for x, y in _points(spec.get("turnSpots", []), "turnSpots", 0):
+            self._spot(x, y)
+        stations = spec.get("stations") or {}
+        if not isinstance(stations, dict) or not stations:
+            raise LineError("the route layout: stations, at least one")
+        for name, st in stations.items():
+            self._station(name, st)
+        for name, st in stations.items():
+            self._station_links(name, st)
+        self.reverse = defaultdict(list)
+        for edges in self.out.values():
+            for e in edges:
+                self.reverse[e.to].append(e)
+        self._check_reachable()
+        self._dist_cache = {}
+
+    # building
+
+    def _slot_name(self, cell):
+        return f"{cell[0]},{cell[1]}"
+
+    def _xy_key(self, x, y):
+        return (round(x * 1000), round(y * 1000))
+
+    def _add(self, place):
+        for c in place.cells:
+            if place.kind != "spot" and c in self._owner:
+                raise LineError(f"{place.name}: slot {c} is already {self._owner[c]}'s")
+        self.places[place.name] = place
+        self._by_xy[self._xy_key(place.x, place.y)] = place.name
+        if place.kind != "spot":
+            for c in place.cells:
+                self._owner[c] = place.name
+
+    def _link(self, a, b):
+        pa, pb = self.places[a], self.places[b]
+        lay = self.layout
+        dx, dy = pb.x - pa.x, pb.y - pa.y
+        d = math.hypot(dx, dy)
+        if d < 1e-9:
+            return
+        swept = lay.cells_in(hull(lay.square(pa.x, pa.y), lay.square(pb.x, pb.y))) | pa.cells | pb.cells
+        if not swept <= lay.cells:
+            raise LineError(f"from {a} to {b}: leaves the table")
+        direction = (round(dx / d, 3), round(dy / d, 3))
+        if any(e.to == b for e in self.out[a]):
+            return
+        self.out[a].append(Edge(a, b, d, direction, frozenset(swept)))
+
+    def _mm(self, x, y):
+        return f"({x * 1000:g}, {y * 1000:g}) mm"
+
+    def _spot(self, x, y):
+        lay = self.layout
+        flyway = lay.flyway_at(x, y)
+        if flyway is None:
+            raise LineError(f"turnSpots: {self._mm(x, y)} is not a flyway's centre (the only places a shuttle turns)")
+        cx, cy = lay.flyway_center(flyway)
+        cells = lay.flyway_cells(flyway)
+        name = f"T:{round(cx * 1000)},{round(cy * 1000)}"
+        self._add(Place(name, "spot", cx, cy, cells))
+        near = set()
+        for c in cells:
+            near.add(c)
+            near.update(lay.adjacency[c])
+        lanes = sorted(c for c in near if c in self.lines.lane_cells)
+        if not lanes:
+            raise LineError(f"turnSpots: {self._mm(x, y)}: no lane slot on or beside its flyway")
+        for c in lanes:
+            self._link(self._slot_name(c), name)
+            self._link(name, self._slot_name(c))
+
+    def _station(self, name, st):
+        lay = self.layout
+        known = {"dock", "queue", "entry", "exit"}
+        if not isinstance(st, dict) or set(st) - known:
+            raise LineError(f"stations.{name}: an object with dock, queue, entry, exit")
+        dock = st.get("dock")
+        if not (isinstance(dock, list) and len(dock) == 3):
+            raise LineError(f"stations.{name}: dock is [x, y, rz] in mm and degrees")
+        x, y = dock[0] / 1000.0, dock[1] / 1000.0
+        rz = float(dock[2])
+        if not lay.on_table(x, y):
+            raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is not on the table")
+        cells = lay.cells_in(lay.square(x, y))
+        if cells & self.lines.lane_cells:
+            raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is on a lane (a shuttle held there would block it)")
+        self._add(Place(f"D:{name}", "dock", x, y, cells, station=name, rz=rz))
+        queue = []
+        for k, (qx, qy) in enumerate(_points(st.get("queue", []), f"stations.{name}: queue", 0), start=1):
+            cell = lay.cell_at(qx, qy)
+            if cell is None:
+                raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is not a slot's centre")
+            if cell in self.lines.lane_cells:
+                raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is on a lane")
+            qname = f"Q:{name}:{k}"
+            self._add(Place(qname, "queue", qx, qy, frozenset([cell]), station=name, rank=k))
+            queue.append(qname)
+        self.stations[name] = Station(name, f"D:{name}", tuple(queue), rz)
+
+    def _resolve(self, x, y, what):
+        """The place at this point: one there already, or a slot of no place (a link of its own)."""
+        found = self._by_xy.get(self._xy_key(x, y))
+        if found is not None:
+            return found
+        cell = self.layout.cell_at(x, y)
+        if cell is None:
+            raise LineError(f"{what}: {self._mm(x, y)} is no slot's centre, dock or turn spot")
+        if cell in self._owner:
+            raise LineError(f"{what}: {self._mm(x, y)} is part of {self._owner[cell]}")
+        self._add(Place(self._slot_name(cell), "slot", x, y, frozenset([cell])))
+        return self._slot_name(cell)
+
+    def _station_links(self, name, st):
+        station = self.stations[name]
+        chain = list(reversed(station.queue)) + [station.dock]      # the tail first
+        for a, b in zip(chain, chain[1:]):
+            self._link(a, b)
+        entries = _points(st.get("entry", []), f"stations.{name}: entry", 1)
+        exits = _points(st.get("exit", []), f"stations.{name}: exit", 1)
+        for x, y in entries:
+            self._link(self._resolve(x, y, f"stations.{name}: entry"), chain[0])
+        for x, y in exits:
+            self._link(station.dock, self._resolve(x, y, f"stations.{name}: exit"))
+
+    def _check_reachable(self):
+        """Every station can be reached from another and left for another (not every one from every one:
+        the Infeed, say, only from the Outfeed)."""
+        if len(self.stations) < 2:
+            return
+        for a in self.stations.values():
+            others = [b for b in self.stations.values() if b is not a]
+            if all(self.travel(b.dock, a.dock, station=a.name) == INF for b in others):
+                raise LineError(f"stations: no way to {a.name}'s dock from any other station (mind the one-way lanes)")
+            if all(self.travel(a.dock, b.dock, station=b.name) == INF for b in others):
+                raise LineError(f"stations: no way from {a.name}'s dock to any other station (mind the one-way lanes)")
+
+    # using
+
+    def place_at(self, x, y, tolerance=0.002):
+        """The place whose centre this is (within tolerance), or None."""
+        found = self._by_xy.get(self._xy_key(x, y))
+        if found is not None:
+            return found
+        best = min(self.places.values(), key=lambda p: math.hypot(p.x - x, p.y - y))
+        return best.name if math.hypot(best.x - x, best.y - y) <= tolerance else None
+
+    def allowed(self, place, station, end=None):
+        """May a shuttle on its way to station (end: and ending at) enter this place?"""
+        owner = self.places[place].station
+        return owner is None or owner == station or (station is None and owner == end)
+
+    def distances_to(self, target, speed):
+        """{place: the least cruise time to target} along the graph (a lower bound: no stops, no turns)."""
+        key = (target, speed)
+        if key not in self._dist_cache:
+            dist = {target: 0.0}
+            heap = [(0.0, target)]
+            while heap:
+                d, v = heapq.heappop(heap)
+                if d > dist[v]:
+                    continue
+                for e in self.reverse[v]:
+                    nd = d + e.distance / speed
+                    if nd < dist.get(e.frm, INF):
+                        dist[e.frm] = nd
+                        heapq.heappush(heap, (nd, e.frm))
+            self._dist_cache[key] = dist
+        return self._dist_cache[key]
+
+    def travel(self, a, b, station=None, speed=0.5):
+        """The least cruise time from a to b, entering only places open to a shuttle going to station."""
+        dist = {a: 0.0}
+        heap = [(0.0, a)]
+        while heap:
+            d, v = heapq.heappop(heap)
+            if v == b:
+                return d
+            if d > dist[v]:
+                continue
+            for e in self.out[v]:
+                if not self.allowed(e.to, station):
+                    continue
+                nd = d + e.distance / speed
+                if nd < dist.get(e.to, INF):
+                    dist[e.to] = nd
+                    heapq.heappush(heap, (nd, e.to))
+        return INF
+
+    def describe(self):
+        """The graph as text, top row first: lane arrows, D a dock, digits a queue, T a turn spot's flyway,
+        s a linking slot, # an unused slot, . a hole."""
+        lay = self.layout
+        marks = {}
+        arrows = {(1, 0): ">", (-1, 0): "<", (0, 1): "^", (0, -1): "v"}
+        for p in self.places.values():
+            if p.kind == "lane":
+                (c,) = p.cells
+                outs = {(round(e.direction[0]), round(e.direction[1])) for e in self.out[p.name]
+                        if self.places[e.to].kind == "lane"}
+                marks[c] = arrows.get(next(iter(outs)), "+") if len(outs) == 1 else "+"
+        for p in self.places.values():
+            for c in p.cells:
+                if p.kind == "dock":
+                    marks[c] = "D"
+                elif p.kind == "queue":
+                    marks[c] = str(p.rank % 10)
+                elif p.kind == "slot":
+                    marks[c] = "s"
+                elif p.kind == "spot":
+                    marks.setdefault(c, "T")
+        rows = []
+        for j in reversed(range(lay.rows * lay.per_flyway)):
+            rows.append("".join(marks.get((i, j), "#") if (i, j) in lay.cells else "."
+                                for i in range(lay.cols * lay.per_flyway)))
+        return "\n".join(rows)
+
+
+# --- plans and routes --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Timing:
+    """How fast shuttles move and turn: m/s, m/s^2, rad/s, rad/s^2 (the coordinator's defaults)."""
+    speed: float = 0.5
+    accel: float = 2.0
+    turn_speed: float = 3.0
+    turn_accel: float = 10.0
+
+    def move(self, distance, from_rest=True):
+        """A move's time: from rest (and to rest), or carrying on in the same direction at speed."""
+        if from_rest:
+            return Motion(speed=self.speed, accel=self.accel).travel_time(distance)
+        return distance / self.speed
+
+    def turn(self, angle_rad):
+        return Motion(speed=self.turn_speed, accel=self.turn_accel).travel_time(abs(angle_rad)) + TURN_SETTLE_S
+
+
+_visit_ids = itertools.count(1)
+
+
+@dataclass(eq=False)
+class Visit:
+    """One station of a plan: its booked start (the table's clock, s) and how long its step should take.
+    hold: the shuttle leaves only on the product agent's go."""
+    station: str
+    duration: float
+    earliest: float = 0.0
+    hold: bool = True
+    id: int = field(default_factory=lambda: next(_visit_ids))
+
+
+@dataclass
+class Step:
+    """One timed step of a route; it holds its cells from t0 to t1."""
+    kind: str                  # move, turn, wait, dwell, stay
+    frm: str
+    to: str
+    t0: float
+    t1: float
+    rz: float                  # degrees, after it
+    cells: frozenset
+    visit: Visit | None = None
+    direction: tuple | None = None
+    sent: bool = False         # a move in flight when the route was made
+
+
+@dataclass
+class Timeline:
+    """A shuttle's route in time."""
+    xid: int
+    priority: object
+    steps: list
+
+    def visits(self):
+        """[(visit, arrived, started, ended)] as planned."""
+        out = []
+        for k, s in enumerate(self.steps):
+            if s.kind == "dwell":
+                arrived = s.t0
+                j = k - 1
+                while j >= 0 and self.steps[j].kind == "wait" and self.steps[j].frm == s.frm:
+                    arrived = self.steps[j].t0
+                    j -= 1
+                out.append((s.visit, arrived, s.t0, s.t1))
+        return out
+
+    @property
+    def end(self):
+        """When it reaches the place it stays on."""
+        return self.steps[-1].t0 if self.steps else 0.0
+
+
+@dataclass
+class Request:
+    """What the planner routes: a shuttle from start (place, rz deg, at t0) through its visits, ending in
+    the end station's dock or queue (as far forward as is free) or, without one, at its last visit.
+    first: steps already under way (a move in flight), put before its route."""
+    xid: int
+    priority: object
+    start: str
+    rz: float
+    visits: list
+    end: str | None = None
+    t0: float = 0.0
+    first: list = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Conflict:
+    """Two routes holding the same slots at overlapping times."""
+    a: int
+    b: int
+    cells: frozenset
+    t0: float
+    t1: float
+
+
+class Reservations:
+    """Who holds which slot when: {cell: [(t0, t1, xid, static)]}."""
+
+    def __init__(self, margin=MARGIN_S):
+        self.margin = margin
+        self.by_cell = defaultdict(list)
+
+    def add(self, xid, cells, t0, t1, static=False):
+        for c in cells:
+            self.by_cell[c].append((t0, t1, xid, static))
+
+    def add_timeline(self, timeline):
+        for s in timeline.steps:
+            self.add(timeline.xid, s.cells, s.t0, s.t1)
+
+    def drop_static(self, xid=None, keep=()):
+        """Drop the statics of xid (None: of every shuttle but those in keep)."""
+        for c, held in self.by_cell.items():
+            self.by_cell[c] = [h for h in held if not h[3] or (h[2] != xid if xid is not None else h[2] in keep)]
+
+    def copy(self):
+        other = Reservations(self.margin)
+        for c, held in self.by_cell.items():
+            other.by_cell[c] = list(held)
+        return other
+
+    def blocked(self, cells, t0, t1, xid):
+        """The latest end (plus the margin) of another's hold on these cells overlapping [t0, t1], or None."""
+        m = self.margin
+        latest = None
+        for c in cells:
+            for a, b, x, _ in self.by_cell.get(c, ()):
+                if x != xid and a - m < t1 and t0 < b + m:
+                    latest = b + m if latest is None else max(latest, b + m)
+        return latest
+
+    def safe_intervals(self, cells, xid, start=0.0):
+        """The times these cells are free of others: [(from, to)], from start on."""
+        m = self.margin
+        held = sorted((a - m, b + m) for c in cells for a, b, x, _ in self.by_cell.get(c, ()) if x != xid)
+        out = []
+        t = start
+        for a, b in held:
+            if b <= t:
+                continue
+            if a > t:
+                out.append((t, a))
+            t = max(t, b)
+            if t == INF:
+                break
+        if t < INF:
+            out.append((t, INF))
+        return out
+
+
+def conflicts(a, b, margin=0.0):
+    """Where two routes hold the same slots at overlapping times (each pair of steps once)."""
+    out = []
+    for sa in a.steps:
+        for sb in b.steps:
+            common = sa.cells & sb.cells
+            if common and sa.t0 < sb.t1 + margin and sb.t0 < sa.t1 + margin:
+                out.append(Conflict(a.xid, b.xid, common, max(sa.t0, sb.t0), min(sa.t1, sb.t1)))
+    return out
+
+
+class Planner:
+    """Routes plans in priority order, each around the routes above it (SIPP)."""
+
+    def __init__(self, graph, timing=Timing(), margin=MARGIN_S, node_limit=NODE_LIMIT):
+        self.graph = graph
+        self.timing = timing
+        self.margin = margin
+        self.node_limit = node_limit
+        self.expanded = 0
+
+    def plan(self, requests, fixed=(), alone=False):
+        """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
+        flight). alone: each routed as if the others were not there (to compare: ``conflicts``).
+
+        One that cannot be routed around those above it (boxed in where it stands, say, or on its way into
+        a place they were routed through) is routed first, and all again: its priority is raised for this
+        plan. The routes with the fewest left unrouted are kept."""
+        order = sorted(requests, key=lambda r: (r.priority, r.xid))
+        if alone:
+            return self._plan(order, fixed, alone=True)
+        best = None
+        for _ in range(2 * len(order)):
+            out, failed = self._plan(order, fixed)
+            if best is None or len(failed) < len(best[1]):
+                best = (out, failed)
+            if not failed or failed[0] is order[0]:
+                break
+            order = [failed[0]] + [r for r in order if r is not failed[0]]
+        return best
+
+    def _held(self, r):
+        """Until when a shuttle not yet routed holds where it stands: its step there if it is at the
+        station of its next visit, and then STATIC_S to get out. The ones above it may use the place after:
+        routed later, it is made to leave in time."""
+        if r.visits and self.graph.stations[r.visits[0].station].dock == r.start:
+            v = r.visits[0]
+            return max(r.t0, v.earliest) + v.duration + STATIC_S
+        return r.t0 + STATIC_S
+
+    def _plan(self, order, fixed, alone=False):
+        res = Reservations(self.margin)
+        for xid, cells, t0, t1 in fixed:
+            res.add(xid, cells, t0, t1)
+        if not alone:
+            for r in order:
+                res.add(r.xid, self.graph.places[r.start].cells, r.t0, self._held(r), static=True)
+        out, failed = {}, []
+        for r in order:
+            if alone:
+                tl = self.route(r, Reservations(self.margin))
+            else:
+                res.drop_static(r.xid)
+                tl = self.route(r, res)
+            if tl is None:
+                failed.append(r)
+                if not alone:
+                    res.add(r.xid, self.graph.places[r.start].cells, r.t0, INF, static=True)
+                continue
+            out[r.xid] = tl
+            if not alone:
+                res.add_timeline(tl)
+        return out, failed
+
+    def _end_place(self, req, res):
+        """The end station's place as far forward as is free for ever (its dock first), or None."""
+        if req.end is None:
+            return None
+        st = self.graph.stations.get(req.end)
+        if st is None:
+            raise PlanError(f"xbot {req.xid}: no station {req.end}")
+        for name in (st.dock,) + st.queue:
+            iv = res.safe_intervals(self.graph.places[name].cells, req.xid, req.t0)
+            if iv and iv[-1][1] == INF:
+                return name
+        return None
+
+    def route(self, req, res):
+        """The request's Timeline around the reservations, or None."""
+        g, timing = self.graph, self.timing
+        if req.start not in g.places:
+            raise PlanError(f"xbot {req.xid}: {req.start} is not on the route graph")
+        visits = list(req.visits)
+        for v in visits:
+            if v.station not in g.stations:
+                raise PlanError(f"xbot {req.xid}: no station {v.station}")
+        n = len(visits)
+        docks = [g.stations[v.station].dock for v in visits]
+        goal = self._end_place(req, res)
+        if req.end is not None and goal is None:
+            return None
+        speed = timing.speed
+        to_dock = [g.distances_to(d, speed) for d in docks]
+        to_goal = g.distances_to(goal, speed) if goal else None
+        rest = [0.0] * (n + 1)          # from leg k's dock: its step and everything after
+        tail = to_goal.get(docks[-1], INF) if (goal and n) else 0.0
+        rest[n] = 0.0
+        for k in reversed(range(n)):
+            nxt = to_dock[k + 1].get(docks[k], INF) if k + 1 < n else tail
+            rest[k] = visits[k].duration + nxt + rest[k + 1]
+
+        def h(place, leg):
+            if leg < n:
+                return to_dock[leg].get(place, INF) + rest[leg]
+            return to_goal.get(place, INF) if goal else 0.0
+
+        def station_of(leg):
+            return visits[leg].station if leg < n else None
+
+        intervals = {}
+
+        def ivs(place):
+            if place not in intervals:
+                intervals[place] = res.safe_intervals(g.places[place].cells, req.xid, req.t0)
+            return intervals[place]
+
+        start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
+        if start_iv is None:
+            return None
+        start = (req.start, heading(req.rz), 0, None, start_iv)
+        tie = itertools.count()
+        heap = [(h(req.start, 0), next(tie), req.t0, start)]
+        best = {start: req.t0}
+        parent = {start: None}
+        expanded = 0
+        while heap:
+            f, _, t, state = heapq.heappop(heap)
+            if t > best.get(state, INF) or f == INF:
+                continue
+            place, hd, leg, direction, iv = state
+            if leg == n and (goal is None or place == goal) and iv[1] == INF:
+                self.expanded += expanded
+                return self._timeline(req, state, parent, best, visits)
+            expanded += 1
+            if expanded > self.node_limit:
+                log.warning("xbot %d: no route in %d states", req.xid, expanded)
+                self.expanded += expanded
+                return None
+            p = g.places[place]
+
+            def push(nstate, nt, action):
+                if nt < best.get(nstate, INF):
+                    best[nstate] = nt
+                    parent[nstate] = (state, action)
+                    heapq.heappush(heap, (nt + h(nstate[0], nstate[2]), next(tie), nt, nstate))
+
+            # its step at the station
+            if leg < n and place == docks[leg]:
+                if hd == heading(p.rz):
+                    begin = max(t, visits[leg].earliest)
+                    end = begin + visits[leg].duration
+                    if end <= iv[1]:
+                        push((place, hd, leg + 1, None, iv), end, ("dwell", t, begin, end, leg))
+                continue  # in a dock: its step, nothing else (it cannot turn there)
+            # a turn, on a turn spot
+            if p.kind == "spot":
+                for k in range(4):
+                    if k == hd:
+                        continue
+                    t1 = t + timing.turn(wrap_angle(math.radians(HEADINGS[k] - HEADINGS[hd])))
+                    if t1 <= iv[1]:
+                        push((place, k, leg, None, iv), t1, ("turn", t, t1, hd, k))
+            # moves along the graph
+            limit = WAIT_LIMIT_S.get(p.kind, INF) if state != start else INF
+            for e in g.out[place]:
+                if not g.allowed(e.to, station_of(leg), req.end if leg == n else None):
+                    continue
+                q = g.places[e.to]
+                if leg < n and q.kind == "dock" and e.to != docks[leg]:
+                    continue
+                if q.kind in ("queue", "dock") and q.station != p.station and \
+                        hd != heading(g.stations[q.station].rz) and leg < n:
+                    continue                # into a queue already turned to its station (no turning there)
+                if leg == n and goal is not None and g.places[e.to].station == req.end and \
+                        g.places[e.to].kind in ("dock", "queue") and _beyond(g, e.to, goal):
+                    continue
+                d_cont = timing.move(e.distance, from_rest=False)
+                d_rest = timing.move(e.distance, from_rest=True)
+                for qs, qe in ivs(e.to):
+                    if qe <= t:
+                        continue
+                    td = max(t, qs - d_rest)
+                    while True:
+                        # carrying on at speed only if it leaves now and is not there too soon
+                        cont = direction == e.direction and td <= t + 1e-9 and t + d_cont >= qs
+                        d = d_cont if cont else d_rest
+                        if td > iv[1] or td - t > limit:
+                            td = None
+                            break
+                        if td + d < qs:
+                            td = qs - d
+                            continue
+                        if td + d > qe:
+                            td = None
+                            break
+                        later = res.blocked(e.cells, td, td + d, req.xid)
+                        if later is not None:
+                            td = later
+                            continue
+                        break
+                    if td is not None:      # each safe interval of the next place is a state of its own
+                        push((e.to, hd, leg, e.direction, (qs, qe)), td + d, ("move", t, td, td + d, e))
+        self.expanded += expanded
+        return None
+
+    def _timeline(self, req, state, parent, best, visits):
+        actions = []
+        s = state
+        while parent[s] is not None:
+            prev, action = parent[s]
+            actions.append((prev, action, s))
+            s = prev
+        actions.reverse()
+        g = self.graph
+        steps = list(req.first)
+        rz = HEADINGS[heading(req.rz)]
+        for prev, action, nstate in actions:
+            kind = action[0]
+            place = prev[0]
+            cells = g.places[place].cells
+            if kind == "move":
+                _, t, td, ta, e = action
+                if td > t + 1e-9:
+                    steps.append(Step("wait", place, place, t, td, rz, cells))
+                steps.append(Step("move", e.frm, e.to, td, ta, rz, e.cells, direction=e.direction))
+            elif kind == "turn":
+                _, t, t1, _, k = action
+                rz = HEADINGS[k]
+                steps.append(Step("turn", place, place, t, t1, rz, cells))
+            elif kind == "dwell":
+                _, t, begin, end, leg = action
+                if begin > t + 1e-9:
+                    steps.append(Step("wait", place, place, t, begin, rz, cells))
+                steps.append(Step("dwell", place, place, begin, end, rz, cells, visit=visits[leg]))
+        last = state[0]
+        steps.append(Step("stay", last, last, best[state], INF, rz, g.places[last].cells))
+        return Timeline(req.xid, req.priority, steps)
+
+
+def _beyond(graph, place, goal):
+    """In the end station, is place past goal (nearer the dock than the place it is to stop on)?"""
+    p, q = graph.places[place], graph.places[goal]
+    rank = lambda x: 0 if x.kind == "dock" else x.rank
+    return rank(p) < rank(q)
+
+
+# --- executing ---------------------------------------------------------------------------------
+
+@dataclass
+class Track:
+    """A shuttle's route being executed."""
+    timeline: Timeline
+    k: int = 0                 # the step it is at
+    running: list = None       # the steps of the motion in flight (merged moves, or a turn)
+    target: tuple = None       # (x, y) or (rz rad,)
+    sent: float = 0.0
+    expected: float = 0.0
+    origin: tuple = None
+    trail: tuple = None
+    dwell_since: float = None
+    go: bool = False           # the product agent's go, for the dwell it is at (or about to be)
+    late_noted: float = 0.0    # the last time it was found late at a station
+
+
+class Executor:
+    """Drives the shuttles through their routes by dependencies (see the module's description)."""
+
+    def __init__(self, graph, driver, timing=Timing(), on_event=None, late_s=REPLAN_LATE_S):
+        self.graph = graph
+        self.late_s = late_s
+        self.layout = graph.layout
+        self.driver = driver
+        self.timing = timing
+        self.tracks = {}
+        self.deps = {}
+        self.done = set()
+        self.on_event = on_event or (lambda *a: None)
+        self.late = set()          # shuttles late at a station: re-plan
+
+    def load(self, timelines, now):
+        """Take these routes (a re-plan keeps a motion in flight and a step at a station under way)."""
+        tracks = {}
+        for xid, tl in timelines.items():
+            old = self.tracks.get(xid)
+            track = Track(tl)
+            if old is not None and old.running and tl.steps and tl.steps[0].sent:
+                track.running = [tl.steps[0]]
+                track.target, track.sent, track.expected = old.target, old.sent, old.expected
+                track.origin, track.trail = old.origin, old.trail
+            if old is not None and old.dwell_since is not None:
+                first = next((s for s in tl.steps if s.kind != "wait"), None)
+                cur = old.timeline.steps[old.k] if old.k < len(old.timeline.steps) else None
+                if first is not None and first.kind == "dwell" and cur is not None and cur.visit is first.visit:
+                    track.k = tl.steps.index(first)
+                    track.dwell_since, track.go = old.dwell_since, old.go
+            tracks[xid] = track
+        self.tracks = tracks
+        self.done = {(xid, k) for xid, t in tracks.items() for k in range(t.k)}
+        self._dependencies()
+
+    def _dependencies(self):
+        """(xid, k): [(other, j)] that must be done first: on each slot, whoever holds it before."""
+        runs = defaultdict(list)       # cell: [(t0, xid, first, last)]
+        for xid, track in self.tracks.items():
+            open_runs = {}
+            for k, s in enumerate(track.timeline.steps):
+                for c in s.cells:
+                    if c in open_runs and open_runs[c][3] == k - 1:
+                        open_runs[c][3] = k
+                    else:
+                        if c in open_runs:
+                            runs[c].append(tuple(open_runs[c]))
+                        open_runs[c] = [s.t0, xid, k, k]
+                for c in list(open_runs):
+                    if open_runs[c][3] != k:
+                        runs[c].append(tuple(open_runs.pop(c)))
+            for c, r in open_runs.items():
+                runs[c].append(tuple(r))
+        deps = defaultdict(set)
+        for c, rs in runs.items():
+            rs.sort()
+            for (t0a, xa, fa, la), (t0b, xb, fb, lb) in zip(rs, rs[1:]):
+                if xa != xb:
+                    deps[(xb, fb)].add((xa, la))
+        self.deps = deps
+
+    def ready(self, xid, k):
+        return all(d in self.done for d in self.deps.get((xid, k), ()))
+
+    def go(self, xid):
+        """The product agent: its step at the station is done, the shuttle may leave."""
+        track = self.tracks.get(xid)
+        if track is not None:
+            track.go = True
+
+    def current(self, xid):
+        track = self.tracks[xid]
+        steps = track.timeline.steps
+        return steps[track.k] if track.k < len(steps) else None
+
+    def tick(self, now):
+        readings = self.driver.read()
+        for xid, track in self.tracks.items():
+            r = readings.get(xid)
+            if r is None:
+                continue
+            if track.running:
+                if r.state == "fault":
+                    self.on_event(now, xid, "fault", r.detail)
+                    continue
+                if not self._arrived(track, r):
+                    continue
+                for s in track.running:
+                    self.done.add((xid, track.timeline.steps.index(s)))
+                track.k = max(track.timeline.steps.index(s) for s in track.running) + 1
+                track.running = None
+                track.trail = None
+            self._advance(xid, track, now)
+
+    def _arrived(self, track, r):
+        if r.state != "idle":
+            return False
+        if len(track.target) == 1:
+            return abs(wrap_angle(r.rz - track.target[0])) < 0.01
+        return math.hypot(r.x - track.target[0], r.y - track.target[1]) < POSITION_TOLERANCE_M * 2
+
+    def _advance(self, xid, track, now):
+        steps = track.timeline.steps
+        while track.k < len(steps):
+            s = steps[track.k]
+            if not self.ready(xid, track.k):
+                return
+            if s.kind == "wait":
+                self.done.add((xid, track.k))
+                track.k += 1
+                continue
+            if s.kind == "stay":
+                return
+            if s.kind == "dwell":
+                if track.dwell_since is None:
+                    track.dwell_since = now
+                    self.on_event(now, xid, "arrived", s.visit.station)
+                finished = track.go if s.visit.hold else now - track.dwell_since >= s.visit.duration
+                if not finished:
+                    if s.visit.hold and now > s.t1 + self.late_s and now - track.late_noted > self.late_s:
+                        track.late_noted = now
+                        self.late.add(xid)
+                    return
+                self.on_event(now, xid, "left", s.visit.station)
+                track.dwell_since, track.go = None, False
+                self.done.add((xid, track.k))
+                track.k += 1
+                continue
+            if s.kind == "turn":
+                try:
+                    expected = self.driver.rotate(xid, math.radians(s.rz))
+                except Exception as e:  # noqa: BLE001 (the driver's error: said, tried again)
+                    self.on_event(now, xid, "refused", str(e))
+                    return
+                track.running = [s]
+                track.target, track.sent, track.expected = (math.radians(s.rz),), now, expected
+                return
+            # a move, and the moves after it straight on that are ready too
+            run = [s]
+            j = track.k + 1
+            while j < len(steps) and self.graph.places[run[-1].to].kind in ("lane", "slot"):
+                n = steps[j]
+                if n.kind == "wait" and self.ready(xid, j):
+                    j += 1
+                    continue
+                if n.kind != "move" or n.direction != s.direction or not self.ready(xid, j):
+                    break
+                run.append(n)
+                j += 1
+            src = self.graph.places[s.frm]
+            dst = self.graph.places[run[-1].to]
+            ahead = self.layout.ahead((src.x, src.y), (dst.x, dst.y))
+            if self._in_trail(xid, ahead, now):
+                return
+            try:
+                expected = self.driver.move(xid, dst.x, dst.y, self.timing.speed, self.timing.accel)
+            except Exception as e:  # noqa: BLE001
+                self.on_event(now, xid, "refused", str(e))
+                return
+            for k in range(track.k, j):
+                if steps[k].kind == "wait":
+                    self.done.add((xid, k))
+            track.running = run
+            track.target, track.sent, track.expected = (dst.x, dst.y), now, expected
+            track.origin = (src.x, src.y)
+            track.trail = self.layout.trail((src.x, src.y), (dst.x, dst.y))
+            return
+
+    def _in_trail(self, xid, box, now):
+        for other, t in self.tracks.items():
+            if other == xid or t.trail is None or not overlap(box, t.trail):
+                continue
+            if t.expected - (now - t.sent) > TRAIL_WAIT_S:
+                return True
+        return False
+
+    def finished(self):
+        """Every shuttle at the end of its route."""
+        return all(t.k >= len(t.timeline.steps) - 1 and not t.running for t in self.tracks.values())
+
+
+# --- the table in planned mode -----------------------------------------------------------------
+
+@dataclass
+class Order:
+    """A unit's plan as the transport agent gave it."""
+    xid: int
+    priority: object
+    visits: list
+    end: str | None = None
+
+
+class PlannedTable:
+    """The table in planned mode: plans in (``submit``, ``reroute``), each shuttle's route and its times
+    out (``timeline``, ``schedule``), the product agents' ``go``; ``tick`` drives the shuttles."""
+
+    def __init__(self, graph, driver, *, timing=Timing(), margin=MARGIN_S, replan_late_s=REPLAN_LATE_S,
+                 on_event=None):
+        self.graph = graph
+        self.driver = driver
+        self.timing = timing
+        self.planner = Planner(graph, timing, margin)
+        self.events = []
+        self._on_event = on_event
+        self.executor = Executor(graph, driver, timing, self._event, replan_late_s)
+        self.orders = {}
+        self.timelines = {}
+        self.replan_late_s = replan_late_s
+        self.replans = 0
+        self.failed = []
+
+    def _event(self, now, xid, what, detail=""):
+        self.events.append((now, xid, what, detail))
+        if self._on_event:
+            self._on_event(now, xid, what, detail)
+
+    def submit(self, xid, priority, visits, end=None, now=0.0):
+        """A unit's plan (a new one, or one that replaces its last): routed with every other; its route."""
+        self.orders[xid] = Order(xid, priority, list(visits), end)
+        self.replan(now)
+        return self.timelines.get(xid)
+
+    def reroute(self, xid, visits, now, priority=None, end=None):
+        """The unit's plan from here on, changed (a step failed: say, to the Outfeed to be scrapped). A step
+        at a station it is held at ends."""
+        order = self.orders[xid]
+        order.visits = list(visits)
+        order.end = end if end is not None else order.end
+        if priority is not None:
+            order.priority = priority
+        track = self.executor.tracks.get(xid)
+        if track is not None and track.dwell_since is not None:
+            self._event(now, xid, "abandoned", self.executor.current(xid).visit.station)
+            track.dwell_since, track.go = None, False
+        self.replan(now, dropped=xid)
+        return self.timelines.get(xid)
+
+    def go(self, xid, now=None):
+        """The product agent: its unit's step at the station is done."""
+        self._event(now, xid, "go")
+        self.executor.go(xid)
+
+    def schedule(self, xid):
+        """[(station, arrive, start, end)]: the times the table expects, for the transport agent to give back."""
+        tl = self.timelines.get(xid)
+        return [] if tl is None else [(v.station, a, b, c) for v, a, b, c in tl.visits()]
+
+    def _requests(self, now, dropped=None):
+        """Every shuttle as it stands now: from where it is (or will be, a move in flight done), through
+        what is left of its order (none: it stays, or makes way)."""
+        g = self.graph
+        readings = self.driver.read()
+        requests, fixed = [], []
+        for xid, r in sorted(readings.items()):
+            order = self.orders.get(xid) or Order(xid, INF, [])
+            track = self.executor.tracks.get(xid)
+            visits = list(order.visits)
+            first = []
+            t0 = now
+            rz = math.degrees(r.rz)
+            if track is not None and track.running:
+                s = track.running[-1]
+                place, rz = s.to, s.rz
+                t0 = now + max(0.0, track.expected - (now - track.sent))
+                cells = frozenset().union(*[m.cells for m in track.running])
+                first = [Step(s.kind, track.running[0].frm, place, now, t0, rz, cells, direction=s.direction, sent=True)]
+                fixed.append((xid, cells, now, t0))
+            elif track is not None:
+                steps = track.timeline.steps
+                cur = steps[min(track.k, len(steps) - 1)]
+                place = cur.frm
+                if cur.kind == "dwell" and track.dwell_since is not None and xid != dropped and cur.visit in visits:
+                    # at a station, its step under way: the rest of it as planned, or longer if late
+                    cur.visit.duration = max(HOLD_EXTRA_S if now > cur.t1 else 0.5, cur.t1 - now)
+                    cur.visit.earliest = 0.0
+            else:
+                place = g.place_at(r.x, r.y)
+                if place is None:
+                    raise PlanError(f"xbot {xid} at ({r.x * 1000:.0f}, {r.y * 1000:.0f}) mm is on no place of the route graph")
+            if track is not None:
+                gone = {s.visit for s in track.timeline.steps[:track.k] if s.kind == "dwell"}
+                visits = [v for v in visits if v not in gone]
+                order.visits = [v for v in order.visits if v not in gone]
+            requests.append(Request(xid, order.priority, place, rz, visits, order.end, t0, first))
+        return requests, fixed
+
+    def replan(self, now, dropped=None):
+        requests, fixed = self._requests(now, dropped)
+        timelines, failed = self.planner.plan(requests, fixed)
+        self.failed = failed
+        for r in failed:
+            # No route: it stays where it is (or will be: a move in flight finishes), held there for ever.
+            log.warning("xbot %d: no route for its plan", r.xid)
+            self._event(now, r.xid, "unplanned")
+            cells = self.graph.places[r.start].cells
+            timelines[r.xid] = Timeline(r.xid, r.priority, list(r.first) + [Step("stay", r.start, r.start, r.t0, INF,
+                                                                              r.rz, cells)])
+        self.timelines = timelines
+        self.executor.load(timelines, now)
+        self.replans += 1
+        self._event(now, None, "planned", f"{len(timelines)} routes, {len(failed)} not")
+
+    def tick(self, now):
+        self.executor.tick(now)
+        if self.executor.late:
+            late = sorted(self.executor.late)
+            self.executor.late.clear()
+            self._event(now, late[0], "late", ",".join(map(str, late)))
+            self.replan(now)

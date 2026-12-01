@@ -1,0 +1,219 @@
+"""Planned mode (planar.planned) on the lab's table: the route graph's rules, plans routed in priority order
+around each other in space and time, executed by dependencies on the simulated driver, re-planned when a
+station is late and when a unit is rerouted."""
+import itertools
+import json
+import random
+from pathlib import Path
+
+import pytest
+
+from planar.layout import Layout
+from planar.lines import LineError
+from planar.planned import (Order, PlannedTable, Planner, Request, RouteGraph, Visit, conflicts)
+from planar.sim_driver import SimDriver
+
+ROOT = Path(__file__).resolve().parent.parent
+LAB = Layout(cols=3, rows=4, holes=frozenset({(2, 3)}))
+SPEC = json.loads((ROOT / "config" / "routes" / "lab.json").read_text(encoding="utf-8"))
+STARTS = [(60, 180), (60, 60), (180, 60), (300, 60), (420, 60)]     # the Infeed's dock and queue
+FILLS = ["Filling", "Filling2", "Filling", "Filling2", "Filling"]
+
+
+def graph(**changes):
+    spec = json.loads(json.dumps(SPEC))
+    spec.update(changes)
+    return RouteGraph(LAB, spec)
+
+
+def vial(k, fill=None):
+    return [Visit("Infeed", 2.0), Visit(fill or FILLS[k], 8.0), Visit("Stoppering", 3.0), Visit("Capping", 3.0),
+            Visit("Outfeed", 2.0, hold=False)]
+
+
+def requests(g, n=5):
+    return [Request(k + 1, k, g.place_at(x / 1000, y / 1000), 0.0, vial(k), end="Infeed")
+            for k, (x, y) in enumerate(STARTS[:n])]
+
+
+class Line:
+    """The table in planned mode on the simulated driver; the stations send go after their step's time
+    (times slow for a filler: slower than booked)."""
+
+    def __init__(self, n=5, slow=1.0, seed=1):
+        self.g = graph()
+        self.sim = SimDriver(LAB, {k + 1: (x / 1000, y / 1000, 0.0) for k, (x, y) in enumerate(STARTS[:n])})
+        self.table = PlannedTable(self.g, self.sim)
+        for k in range(n):
+            self.table.orders[k + 1] = Order(k + 1, k, vial(k), "Infeed")
+        self.rng = random.Random(seed)
+        self.slow = slow
+        self.took = {}
+        self.t = 0.0
+        self.table.replan(0.0)
+        self.planned = {x: self.table.schedule(x) for x in self.table.timelines}
+        self.positions = []
+        self.hooks = []
+
+    def run(self, seconds=200):
+        while self.t < seconds:
+            self.t += 0.02
+            self.sim.advance(self.t)
+            self.table.tick(self.t)
+            for xid, track in self.table.executor.tracks.items():
+                s = self.table.executor.current(xid)
+                if s is not None and s.kind == "dwell" and track.dwell_since is not None and s.visit.hold and not track.go:
+                    slow = self.slow if s.visit.station.startswith("Fill") else 1.0
+                    need = self.took.setdefault(s.visit.id, s.visit.duration * slow * self.rng.uniform(0.9, 1.1))
+                    if self.t - track.dwell_since >= need:
+                        self.table.go(xid, self.t)
+            for hook in list(self.hooks):
+                hook(self)
+            if self.table.executor.finished():
+                return True
+        return False
+
+    def events(self, xid, what=None):
+        return [(t, w, d) for t, x, w, d in self.table.events if x == xid and (what is None or w == what)]
+
+
+# --- the graph -----------------------------------------------------------------------------------
+
+def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
+    g = graph()
+    assert set(g.stations) == {"Infeed", "Filling", "Filling2", "Stoppering", "Capping", "Outfeed"}
+    assert g.stations["Filling"].queue == ("Q:Filling:1", "Q:Filling:2")
+    spots = [p for p in g.places.values() if p.kind == "spot"]
+    assert len(spots) == 2 and all(len(p.cells) == 4 for p in spots)           # a turn takes the whole flyway
+    # a queue is joined only at its tail, and only moves forward to the dock
+    into = {e.frm for edges in g.out.values() for e in edges if e.to == "Q:Filling:1"}
+    assert into == {"Q:Filling:2"}
+    assert {e.to for e in g.out["Q:Filling:1"]} == {"D:Filling"}
+    # off the ring only by the stations' entries and exits, and the turn spots
+    assert {e.to for e in g.out["1,2"]} == {"1,3", "Q:Filling:2", "T:360,360"}
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"turnSpots": [[240, 360]]}, "not a flyway's centre"),
+    ({"stations": {**SPEC["stations"], "Filling": {**SPEC["stations"]["Filling"], "dock": [180, 540, 90]}}}, "on a lane"),
+    ({"stations": {**SPEC["stations"], "Filling": {**SPEC["stations"]["Filling"], "queue": [[180, 420]]}}}, "on a lane"),
+])
+def test_a_layout_against_the_rules_is_refused(change, message):
+    with pytest.raises(LineError, match=message):
+        graph(**change)
+
+
+# --- planning ------------------------------------------------------------------------------------
+
+def test_plans_routed_alone_collide_and_routed_in_priority_order_do_not():
+    g = graph()
+    planner = Planner(g)
+    alone, failed = planner.plan(requests(g), alone=True)
+    assert not failed
+    assert any(conflicts(a, b) for a, b in itertools.combinations(alone.values(), 2))
+    together, failed = planner.plan(requests(g))
+    assert not failed and len(together) == 5
+    assert not [c for a, b in itertools.combinations(together.values(), 2) for c in conflicts(a, b)]
+    # the top priority's route is the one it has alone (the others give way)
+    assert [s.t1 for s in together[1].steps[:-1]] == pytest.approx([s.t1 for s in alone[1].steps[:-1]])
+
+
+def test_turns_only_on_turn_spots_and_queues_first_come_first_served():
+    g = graph()
+    together, _ = Planner(g).plan(requests(g))
+    for tl in together.values():
+        for k, s in enumerate(tl.steps):
+            if s.kind == "turn":
+                assert g.places[s.frm].kind == "spot"
+            if s.kind == "move" and g.places[s.to].kind == "queue":
+                assert g.places[s.frm].kind == "queue" or s.to == g.stations[g.places[s.to].station].queue[-1]
+        for v, _, _, _ in tl.visits():         # at the dock with the station's orientation
+            dwell = next(s for s in tl.steps if s.kind == "dwell" and s.visit is v)
+            assert dwell.rz % 360 == g.stations[v.station].rz % 360
+    for name, st in g.stations.items():
+        tail = st.queue[-1] if st.queue else st.dock
+        joined = sorted((s.t1, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "move" and s.to == tail
+                        and name != "Infeed")
+        served = sorted((s.t0, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "dwell" and s.visit.station == name
+                        and name != "Infeed")
+        assert [x for _, x in joined] == [x for _, x in served]
+
+
+def test_a_higher_priority_goes_first_at_a_shared_station():
+    g = graph()
+
+    def at_filling(priorities):
+        """{xid: when its Filling starts}: unit 1 from the Infeed's dock, unit 2 already near the Filling
+        (on the ring, turned to it)."""
+        reqs = [Request(1, priorities[0], "D:Infeed", 0.0, [Visit("Infeed", 1.0), Visit("Filling", 5.0),
+                                                          Visit("Outfeed", 1.0, hold=False)], end="Infeed"),
+                Request(2, priorities[1], "1,1", 90.0, [Visit("Filling", 5.0), Visit("Outfeed", 1.0, hold=False)],
+                        end="Infeed")]
+        out, failed = Planner(g).plan(reqs)
+        assert not failed
+        return {x: next(b for v, a, b, c in out[x].visits() if v.station == "Filling") for x in out}
+    near_first = at_filling((1, 0))
+    assert near_first[2] < near_first[1]
+    # unit 1 above: unit 2, nearer, gives way and is filled after it
+    far_first = at_filling((0, 1))
+    assert far_first[1] < far_first[2] and far_first[1] < near_first[1]
+
+
+def test_the_one_ahead_in_a_queue_gives_way_to_a_priority_behind_it_after_the_queue():
+    """The unit behind in the Infeed's queue cannot overtake there: the one ahead goes through the
+    Infeed first, then waits out of the way so that the one behind, above it, is filled first."""
+    g = graph()
+    visits = lambda: [Visit("Infeed", 1.0), Visit("Filling", 5.0), Visit("Outfeed", 1.0, hold=False)]
+    reqs = [Request(1, 1, "D:Infeed", 0.0, visits(), end="Infeed"),
+            Request(2, 0, "Q:Infeed:1", 0.0, visits(), end="Infeed")]
+    out, failed = Planner(g).plan(reqs)
+    assert not failed
+    at = lambda x, name: next(b for v, a, b, c in out[x].visits() if v.station == name)
+    assert at(1, "Infeed") < at(2, "Infeed") and at(2, "Filling") < at(1, "Filling")
+
+
+# --- executing -----------------------------------------------------------------------------------
+
+def test_executed_on_the_simulated_table_by_dependencies_without_a_collision():
+    line = Line()
+    assert line.run()
+    assert line.sim.collisions == []
+    assert line.table.replans == 1                       # as planned: no re-plan needed
+    for xid in range(1, 6):
+        assert [d for _, _, d in line.events(xid, "arrived")] == \
+            ["Infeed", FILLS[xid - 1], "Stoppering", "Capping", "Outfeed"]
+        # it left a station only after the product agent's go (the Outfeed: not held)
+        gone = [t for t, _, _ in line.events(xid, "go")]
+        left = [t for t, _, d in line.events(xid, "left") if d != "Outfeed"]
+        assert len(gone) == len(left) and all(g <= l for g, l in zip(gone, left))
+        # and about when the table said it would get there (at most 1.5 s late)
+        arrived = [t for t, _, _ in line.events(xid, "arrived")]
+        assert all(a - p[1] < 1.5 for a, p in zip(arrived, line.planned[xid]))
+    turns = {round(abs(rz) * 180 / 3.141592653589793) for _, rz in line.sim.turns}
+    assert turns == {90}
+
+
+def test_a_station_slower_than_booked_makes_the_table_re_plan_and_all_still_get_through():
+    line = Line(slow=1.8, seed=3)
+    assert line.run()
+    assert line.sim.collisions == []
+    assert line.table.replans > 2 and not line.table.failed
+    assert any(w == "late" for _, _, w, _ in line.table.events)
+
+
+def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
+    line = Line()
+
+    def fail_at_filling(line):
+        track = line.table.executor.tracks[3]
+        s = line.table.executor.current(3)
+        if s is not None and s.kind == "dwell" and s.visit.station == "Filling" and track.dwell_since is not None \
+                and line.t - track.dwell_since > 2.0:
+            line.hooks.clear()
+            line.table.reroute(3, [Visit("Outfeed", 2.0, hold=False)], line.t)
+    line.hooks.append(fail_at_filling)
+    assert line.run()
+    assert line.sim.collisions == []
+    assert [d for _, _, d in line.events(3, "arrived")] == ["Infeed", "Filling", "Outfeed"]
+    for xid in (1, 2, 4, 5):
+        assert [d for _, _, d in line.events(xid, "arrived")][-1] == "Outfeed"

@@ -1,0 +1,21 @@
+{
+  "comment": "The lab's 3 x 4 flyway table (720 x 960 mm, flyway (2, 3) missing) in planned mode: a one-way ring clockwise, two turn spots inside it, each station's dock on the table's edge with its queue before it along the edge. Shuttles start in the Infeed's queue, and go back to it from the Outfeed.",
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 780], [420, 780], [420, 660], [540, 660], [540, 180], [180, 180]], "oneWay": true}
+  ],
+  "turnSpots": [[360, 360], [360, 600]],
+  "stations": {
+    "Infeed":     {"dock": [60, 180, 0],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60]],
+                   "entry": [[540, 60]], "exit": [[180, 180]]},
+    "Filling":    {"dock": [60, 540, 90],   "queue": [[60, 420], [60, 300]],
+                   "entry": [[180, 300]], "exit": [[180, 540]]},
+    "Stoppering": {"dock": [180, 900, 0],   "queue": [[60, 900], [60, 780], [60, 660]],
+                   "entry": [[180, 660]], "exit": [[180, 780], [300, 900]]},
+    "Capping":    {"dock": [420, 900, 0],   "queue": [[300, 900]],
+                   "entry": [[300, 780]], "exit": [[420, 780]]},
+    "Filling2":   {"dock": [660, 420, -90], "queue": [[660, 540], [660, 660]],
+                   "entry": [[540, 660]], "exit": [[540, 420]]},
+    "Outfeed":    {"dock": [660, 60, 0],    "queue": [[660, 180], [660, 300]],
+                   "entry": [[540, 300]], "exit": [[540, 60]]}
+  }
+}
