@@ -28,7 +28,7 @@ def graph(**changes):
 
 def vial(k, fill=None):
     return [Visit("Infeed", 2.0), Visit(fill or FILLS[k], 8.0), Visit("Stoppering", 3.0), Visit("Capping", 3.0),
-            Visit("Outfeed", 2.0, hold=False)]
+            Visit("Inspection", 2.0), Visit("Outfeed", 2.0, hold=False)]
 
 
 def requests(g, n=5):
@@ -81,16 +81,17 @@ class Line:
 
 def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
     g = graph()
-    assert set(g.stations) == {"Infeed", "Filling", "Filling2", "Stoppering", "Capping", "Outfeed"}
-    assert g.stations["Filling"].queue == ("Q:Filling:1", "Q:Filling:2")
+    assert set(g.stations) == {"Infeed", "Filling", "Filling2", "Stoppering", "Capping", "Inspection", "Outfeed"}
+    assert g.stations["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3", "Q:Stoppering:4")
     spots = [p for p in g.places.values() if p.kind == "spot"]
     assert len(spots) == 2 and all(len(p.cells) == 4 for p in spots)           # a turn takes the whole flyway
     # a queue is joined only at its tail, and only moves forward to the dock
-    into = {e.frm for edges in g.out.values() for e in edges if e.to == "Q:Filling:1"}
-    assert into == {"Q:Filling:2"}
-    assert {e.to for e in g.out["Q:Filling:1"]} == {"D:Filling"}
-    # off the ring only by the stations' entries and exits, and the turn spots
-    assert {e.to for e in g.out["1,2"]} == {"1,3", "Q:Filling:2", "T:360,360"}
+    into = {e.frm for edges in g.out.values() for e in edges if e.to == "Q:Stoppering:1"}
+    assert into == {"Q:Stoppering:2"}
+    assert {e.to for e in g.out["Q:Stoppering:1"]} == {"D:Stoppering"}
+    # off the ring only by the stations' entries and exits, and the turn spots; the fillers side by side
+    assert {e.to for e in g.out["1,2"]} == {"1,3", "D:Filling", "T:360,360"}
+    assert {e.to for e in g.out["1,3"]} == {"1,4", "D:Filling2", "T:360,360"}
 
 
 @pytest.mark.parametrize("change, message", [
@@ -181,14 +182,15 @@ def test_executed_on_the_simulated_table_by_dependencies_without_a_collision():
     assert line.table.replans == 1                       # as planned: no re-plan needed
     for xid in range(1, 6):
         assert [d for _, _, d in line.events(xid, "arrived")] == \
-            ["Infeed", FILLS[xid - 1], "Stoppering", "Capping", "Outfeed"]
+            ["Infeed", FILLS[xid - 1], "Stoppering", "Capping", "Inspection", "Outfeed"]
         # it left a station only after the product agent's go (the Outfeed: not held)
         gone = [t for t, _, _ in line.events(xid, "go")]
         left = [t for t, _, d in line.events(xid, "left") if d != "Outfeed"]
         assert len(gone) == len(left) and all(g <= l for g, l in zip(gone, left))
-        # and about when the table said it would get there (at most 1.5 s late)
+        # and about when the table said it would get there: the stations' times vary by 10 % (seen: at
+        # most 1.7 s late at the sixth station)
         arrived = [t for t, _, _ in line.events(xid, "arrived")]
-        assert all(a - p[1] < 1.5 for a, p in zip(arrived, line.planned[xid]))
+        assert all(abs(a - p[1]) < 2.5 for a, p in zip(arrived, line.planned[xid]))
     turns = {round(abs(rz) * 180 / 3.141592653589793) for _, rz in line.sim.turns}
     assert turns == {90}
 

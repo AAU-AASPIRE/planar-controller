@@ -53,6 +53,7 @@ HOLD_EXTRA_S = 2.0         # a station late: its step assumed to take this much 
 STATIC_S = 1.5             # a shuttle not yet routed holds where it stands at least this long
 NODE_LIMIT = 200_000       # states one route's search may expand
 TRAIL_WAIT_S = 0.4         # as the coordinator: not into the trail of a move with longer than this to go
+WHEN_S = 1.0               # on a place with a wait limit, arrivals this far apart are states of their own
 HEADINGS = (0.0, 90.0, 180.0, -90.0)
 
 
@@ -600,33 +601,41 @@ class Planner:
                 res.add_timeline(tl)
         return out, failed
 
-    def _end_place(self, req, res):
-        """The end station's place as far forward as is free for ever (its dock first), or None."""
-        if req.end is None:
-            return None
+    def _end_places(self, req, res):
+        """The end station's places free for ever from some time on, as far forward as can be first (its
+        dock, then its queue from the front): where it may stop."""
         st = self.graph.stations.get(req.end)
         if st is None:
             raise PlanError(f"xbot {req.xid}: no station {req.end}")
+        found = []
         for name in (st.dock,) + st.queue:
             iv = res.safe_intervals(self.graph.places[name].cells, req.xid, req.t0)
             if iv and iv[-1][1] == INF:
-                return name
-        return None
+                found.append(name)
+        return found
 
     def route(self, req, res):
-        """The request's Timeline around the reservations, or None."""
-        g, timing = self.graph, self.timing
+        """The request's Timeline around the reservations, or None. With an end station: to its place as
+        far forward as it can get to (the ones ahead may be taken by then: the next one back)."""
+        g = self.graph
         if req.start not in g.places:
             raise PlanError(f"xbot {req.xid}: {req.start} is not on the route graph")
-        visits = list(req.visits)
-        for v in visits:
+        for v in req.visits:
             if v.station not in g.stations:
                 raise PlanError(f"xbot {req.xid}: no station {v.station}")
+        if req.end is None:
+            return self._route(req, res, None)
+        for goal in self._end_places(req, res):
+            tl = self._route(req, res, goal)
+            if tl is not None:
+                return tl
+        return None
+
+    def _route(self, req, res, goal):
+        g, timing = self.graph, self.timing
+        visits = list(req.visits)
         n = len(visits)
         docks = [g.stations[v.station].dock for v in visits]
-        goal = self._end_place(req, res)
-        if req.end is not None and goal is None:
-            return None
         speed = timing.speed
         to_dock = [g.distances_to(d, speed) for d in docks]
         to_goal = g.distances_to(goal, speed) if goal else None
@@ -655,7 +664,12 @@ class Planner:
         start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
         if start_iv is None:
             return None
-        start = (req.start, heading(req.rz), 0, None, start_iv)
+        def when(place, t):
+            """On a place with a wait limit the time it is reached is part of the state: reached later,
+            it may also leave later (a shuttle circling for a busy station needs that)."""
+            return round(t / WHEN_S) if g.places[place].kind in WAIT_LIMIT_S else None
+
+        start = (req.start, heading(req.rz), 0, None, start_iv, when(req.start, req.t0))
         tie = itertools.count()
         heap = [(h(req.start, 0), next(tie), req.t0, start)]
         best = {start: req.t0}
@@ -665,7 +679,7 @@ class Planner:
             f, _, t, state = heapq.heappop(heap)
             if t > best.get(state, INF) or f == INF:
                 continue
-            place, hd, leg, direction, iv = state
+            place, hd, leg, direction, iv, _ = state
             if leg == n and (goal is None or place == goal) and iv[1] == INF:
                 self.expanded += expanded
                 return self._timeline(req, state, parent, best, visits)
@@ -677,6 +691,7 @@ class Planner:
             p = g.places[place]
 
             def push(nstate, nt, action):
+                nstate = nstate + (when(nstate[0], nt),)
                 if nt < best.get(nstate, INF):
                     best[nstate] = nt
                     parent[nstate] = (state, action)
