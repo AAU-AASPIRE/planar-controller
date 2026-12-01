@@ -32,8 +32,8 @@ The route graph below is still what the stations, queues and travel times come f
 
 The space-time search runs in that setting too, with a short horizon (`planar/windowed.py`, see
 [Windowed paths](#windowed-paths)): the port sends it the same goals it sends the coordinator. It is the
-line's default where the route layout is free (the simulation tool's tables); on the lab's layout of
-lanes only, the coordinator finds the paths.
+line's default where the route layout is free (all three of `config/routes/`); on a layout of lanes only,
+the coordinator finds the paths.
 
 ## The route graph
 
@@ -57,7 +57,8 @@ A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/
 
 **One station in front of a flyway.** A layout with two docks in front of one flyway is refused.
 
-`RouteGraph.describe()` prints it. Example: the lab's table (`config/routes/lab.json`): arrows are lane
+`RouteGraph.describe()` prints it. Example: the lab's table as a layout of lanes only (`tests/lab-lanes.json`,
+the lane rules' tests; the lab's own layout, `config/routes/lab.json`, is free): arrows are lane
 directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, # an unused slot, `.` the
 missing flyway. The stations, in the order a unit visits them: the Infeed (bottom left), the two fillers
 side by side on the left edge (a flyway each; a unit takes either), Stoppering and Capping (top),

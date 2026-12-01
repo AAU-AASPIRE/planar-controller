@@ -82,7 +82,7 @@ def test_shuttles_swapping_places_pass_each_other():
 def test_a_layout_with_lanes_only_is_refused():
     import pytest
     from planar.layout import Layout
-    lab = json.loads((ROOT / "config" / "routes" / "lab.json").read_text(encoding="utf-8"))
+    lab = json.loads((ROOT / "tests" / "lab-lanes.json").read_text(encoding="utf-8"))
     g = RouteGraph(Layout(cols=3, rows=4, holes=frozenset({(2, 3)})), lab)
     with pytest.raises(ValueError, match="free route layout"):
         WindowedTable(g, SimDriver(g.layout, {}))

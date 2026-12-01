@@ -15,7 +15,8 @@ from planar.sim_driver import SimDriver
 
 ROOT = Path(__file__).resolve().parent.parent
 LAB = Layout(cols=3, rows=4, holes=frozenset({(2, 3)}))
-SPEC = json.loads((ROOT / "config" / "routes" / "lab.json").read_text(encoding="utf-8"))
+# the lab's table as a layout of lanes only (the lane rules; the line's own layouts are free)
+SPEC = json.loads((ROOT / "tests" / "lab-lanes.json").read_text(encoding="utf-8"))
 STARTS = [(60, 180), (60, 60), (180, 60), (300, 60), (420, 60)]     # the Infeed's dock and queue
 FILLS = ["Filling", "Filling2", "Filling", "Filling2", "Filling"]
 

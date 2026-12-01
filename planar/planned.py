@@ -460,7 +460,7 @@ class RouteGraph:
             if p.kind == "lane":
                 (c,) = p.cells
                 outs = {(round(e.direction[0]), round(e.direction[1])) for e in self.out[p.name]
-                        if self.places[e.to].kind == "lane"}
+                        if self.places[e.to].kind == "lane" and not e.against}
                 marks[c] = arrows.get(next(iter(outs)), "+") if len(outs) == 1 else "+"
         for p in self.places.values():
             for c in p.cells:

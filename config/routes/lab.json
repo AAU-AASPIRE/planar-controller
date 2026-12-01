@@ -1,22 +1,18 @@
 {
-  "comment": "The lab's 3 x 4 flyway table (720 x 960 mm, flyway (2, 3) missing) in planned mode. A one-way ring clockwise, two turn spots inside it. One station in front of a flyway, on the edges in the order a unit visits them: the Infeed (bottom left), the two fillers side by side right after it (left edge, a flyway each; a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right), each dock with its queue before it along the edge. Shuttles start in the Infeed's queue, and go back to it from the Outfeed. The Infeed and the Outfeed are points of the line with no module: a shuttle may stand there turned any way (rz null).",
+  "comment": "The lab's 3 x 4 flyway table (720 x 960 mm, flyway (2, 3) missing). One station in front of one flyway, visited clockwise from the bottom left: the Infeed, the two fillers side by side up the left edge (a unit takes either), Stoppering in the top left corner and Capping along the top, Inspection and the Outfeed down the right edge. Each station's queue runs along the edge before it, the Infeed's along the bottom (where the shuttles wait for a unit). Free: a shuttle moves between any two neighbouring free slots; the ring round the middle is one way (a highway, joined and left anywhere). The middle is where shuttles wait out of the way (buffers); a shuttle turns on any flyway's centre, the whole flyway free. The Infeed and the Outfeed may be stood on turned any way.",
   "table": {"cols": 3, "rows": 4, "holes": [[2, 3]]},
+  "free": true,
   "lanes": [
     {"name": "ring", "points": [[180, 180], [180, 780], [420, 780], [420, 660], [540, 660], [540, 180], [180, 180]], "oneWay": true}
   ],
-  "turnSpots": [[360, 360], [360, 600]],
+  "buffers": [[300, 300], [420, 300], [300, 420], [420, 420], [300, 540], [420, 540], [300, 660]],
   "stations": {
-    "Infeed":     {"dock": [60, 180, null],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60]],
-                   "entry": [[540, 60]], "exit": [[180, 180]]},
-    "Filling":    {"dock": [60, 300, 90],   "entry": [[180, 300]], "exit": [[180, 300]]},
-    "Filling2":   {"dock": [60, 540, 90],   "entry": [[180, 540]], "exit": [[180, 540]]},
-    "Stoppering": {"dock": [180, 900, 0],   "queue": [[60, 900], [60, 780], [60, 660]],
-                   "entry": [[180, 660]], "exit": [[180, 780], [300, 900]]},
-    "Capping":    {"dock": [420, 900, 0],   "queue": [[300, 900]],
-                   "entry": [[300, 780]], "exit": [[420, 780]]},
-    "Inspection": {"dock": [660, 420, -90], "queue": [[660, 540], [660, 660]],
-                   "entry": [[540, 660]], "exit": [[540, 420]]},
-    "Outfeed":    {"dock": [660, 60, null],    "queue": [[660, 180], [660, 300]],
-                   "entry": [[540, 300]], "exit": [[540, 60]]}
+    "Infeed":     {"dock": [60, 180, null],  "queue": [[60, 60], [180, 60], [300, 60], [420, 60]]},
+    "Filling":    {"dock": [60, 420, 90],    "queue": [[60, 300]]},
+    "Filling2":   {"dock": [60, 660, 90],    "queue": [[60, 540]]},
+    "Stoppering": {"dock": [180, 900, 0],    "queue": [[60, 900], [60, 780]]},
+    "Capping":    {"dock": [420, 900, 0],    "queue": [[300, 900]]},
+    "Inspection": {"dock": [660, 420, -90],  "queue": [[660, 540], [660, 660]]},
+    "Outfeed":    {"dock": [660, 60, null],  "queue": [[660, 180], [660, 300]]}
   }
 }
