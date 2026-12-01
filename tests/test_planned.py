@@ -82,16 +82,18 @@ class Line:
 def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
     g = graph()
     assert set(g.stations) == {"Infeed", "Filling", "Filling2", "Stoppering", "Capping", "Inspection", "Outfeed"}
-    assert g.stations["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3", "Q:Stoppering:4")
+    assert g.stations["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3")
     spots = [p for p in g.places.values() if p.kind == "spot"]
     assert len(spots) == 2 and all(len(p.cells) == 4 for p in spots)           # a turn takes the whole flyway
     # a queue is joined only at its tail, and only moves forward to the dock
     into = {e.frm for edges in g.out.values() for e in edges if e.to == "Q:Stoppering:1"}
     assert into == {"Q:Stoppering:2"}
     assert {e.to for e in g.out["Q:Stoppering:1"]} == {"D:Stoppering"}
-    # off the ring only by the stations' entries and exits, and the turn spots; the fillers side by side
+    # off the ring only by the stations' entries and exits, and the turn spots; the fillers side by side, a
+    # flyway each
     assert {e.to for e in g.out["1,2"]} == {"1,3", "D:Filling", "T:360,360"}
-    assert {e.to for e in g.out["1,3"]} == {"1,4", "D:Filling2", "T:360,360"}
+    assert {e.to for e in g.out["1,4"]} == {"1,5", "D:Filling2", "T:360,600"}
+    assert {e.to for e in g.out["1,5"]} == {"1,6", "Q:Stoppering:3", "T:360,600"}
 
 
 @pytest.mark.parametrize("change, message", [
@@ -248,3 +250,38 @@ def test_a_route_layout_says_its_table_and_is_refused_on_another():
     assert table_of(holed) == (4, 3, frozenset({(2, 1)}))
     with pytest.raises(LineError, match="is for a table of 4 x 3 flyways"):
         RouteGraph(Layout(cols=4, rows=3), holed)               # the full table: the hole's layout refused
+
+
+def test_one_station_in_front_of_a_flyway():
+    with pytest.raises(LineError, match=r"in front of flyway \(0, 1\), as Filling's: one station in front of a flyway"):
+        graph(stations={**SPEC["stations"], "Filling2": {"dock": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
+
+
+def test_free_mode_any_neighbour_the_ring_its_way_and_every_station_from_every_other():
+    from planar.planned import layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    assert g.free and len(g.buffers) == 8
+    names = list(g.stations)
+    assert all(g.travel(g.stations[a].dock, g.stations[b].dock, station=b) < float("inf")
+               for a in names for b in names if a != b)
+    links = {(e.frm, e.to) for edges in g.out.values() for e in edges}
+    assert ("2,2", "3,2") in links and ("3,2", "2,2") in links            # free slots: both ways
+    against = {(e.frm, e.to) for edges in g.out.values() for e in edges if e.against}
+    assert ("6,3", "6,2") in links and ("6,2", "6,3") in against          # the ring's right side: down, up slower
+    assert ("6,3", "D:Inspection") in links                               # a dock from a free neighbour
+    assert ("D:Inspection", "Q:Inspection:1") not in links                # not back into its own queue
+    # a shuttle not visiting the station is kept out of its places
+    assert not g.allowed("Q:Inspection:1", "Outfeed") and g.allowed("Q:Inspection:1", "Inspection")
+
+
+def test_free_mode_plans_routed_in_priority_order_do_not_collide():
+    from planar.planned import layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    starts = [(60, 180), (60, 60), (180, 60)]
+    reqs = [Request(k + 1, k, g.place_at(x / 1000, y / 1000), 0.0, vial(k), end="Infeed")
+            for k, (x, y) in enumerate(starts)]
+    out, failed = Planner(g).plan(reqs)
+    assert not failed and len(out) == 3
+    assert all(not conflicts(out[a], out[b]) for a, b in itertools.combinations(out, 2))

@@ -57,6 +57,7 @@ HOME_NODE_LIMIT = 5_000    # and the way home from the last station (short)
 TRAIL_WAIT_S = 0.4         # as the coordinator: not into the trail of a move with longer than this to go
 OBSTACLE_AGAIN_S = 0.5     # a move the PMC stopped (an obstacle) is sent again no sooner
 WHEN_S = 1.0               # on a place with a wait limit, arrivals this far apart are states of their own
+AGAINST_FACTOR = 2.0       # free mode: a move against a lane's way is planned this much slower (a preference)
 HEADINGS = (0.0, 90.0, 180.0, -90.0)
 
 
@@ -92,6 +93,7 @@ class Edge:
     distance: float
     direction: tuple           # unit vector, rounded
     cells: frozenset           # the slots the move sweeps
+    against: bool = False      # free mode: along a lane against its way (allowed, planned AGAINST_FACTOR slower)
 
 
 @dataclass(frozen=True)
@@ -152,7 +154,8 @@ class RouteGraph:
         self.stations = {}
         self._by_xy = {}
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
-        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table"}
+        self.free = bool(spec.get("free", False))
+        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers"}
         if unknown:
             raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
         if "table" in spec and table_of(spec) != (layout.cols, layout.rows, frozenset(layout.holes)):
@@ -165,27 +168,47 @@ class RouteGraph:
         for k, lane in enumerate(spec.get("lanes") or []):
             name = str(lane.get("name", f"lane {k + 1}"))
             lanes.append(Lane(name, _points(lane.get("points"), f"{name}: points", 2), bool(lane.get("oneWay", False))))
-        if not lanes:
+        if not lanes and not self.free:
             raise LineError("the route layout: lanes, at least one")
-        self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), layout)
-        for _, cells in self.lines.lanes:
+        self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), layout) if lanes else None
+        self.lane_cells = self.lines.lane_cells if lanes else frozenset()
+        for _, cells in (self.lines.lanes if lanes else ()):
             for c in cells:
                 if c not in self._owner:
                     self._add(Place(self._slot_name(c), "lane", *layout.center(c), frozenset([c])))
-        for lane, cells in self.lines.lanes:
+        for lane, cells in (self.lines.lanes if lanes else ()):
             for a, b in zip(cells, cells[1:]):
                 self._link(self._slot_name(a), self._slot_name(b))
                 if not lane.one_way:
                     self._link(self._slot_name(b), self._slot_name(a))
-        for x, y in _points(spec.get("turnSpots", []), "turnSpots", 0):
-            self._spot(x, y)
         stations = spec.get("stations") or {}
         if not isinstance(stations, dict) or not stations:
             raise LineError("the route layout: stations, at least one")
+        if not self.free:
+            for x, y in _points(spec.get("turnSpots", []), "turnSpots", 0):
+                self._spot(x, y)
         for name, st in stations.items():
             self._station(name, st)
+        if self.free:
+            self._free_slots()
         for name, st in stations.items():
             self._station_links(name, st)
+        if self.free:
+            self._free_links()
+            spots = spec.get("turnSpots", "all")
+            if spots == "all":                     # free: every flyway's centre (as the coordinator turns)
+                for fw in sorted(layout.flyways):
+                    if self._spot_cells_free(fw):
+                        self._spot(*layout.flyway_center(fw))
+            else:
+                for x, y in _points(spots, "turnSpots", 0):
+                    self._spot(x, y)
+        self.buffers = []
+        for x, y in _points(spec.get("buffers", []), "buffers", 0):
+            name = self._by_xy.get(self._xy_key(x, y))
+            if name is None or self.places[name].kind != "slot":
+                raise LineError(f"buffers: {self._mm(x, y)} is not a free slot")
+            self.buffers.append(name)
         self.reverse = defaultdict(list)
         for edges in self.out.values():
             for e in edges:
@@ -211,7 +234,7 @@ class RouteGraph:
             for c in place.cells:
                 self._owner[c] = place.name
 
-    def _link(self, a, b):
+    def _link(self, a, b, against=False):
         pa, pb = self.places[a], self.places[b]
         lay = self.layout
         dx, dy = pb.x - pa.x, pb.y - pa.y
@@ -224,7 +247,7 @@ class RouteGraph:
         direction = (round(dx / d, 3), round(dy / d, 3))
         if any(e.to == b for e in self.out[a]):
             return
-        self.out[a].append(Edge(a, b, d, direction, frozenset(swept)))
+        self.out[a].append(Edge(a, b, d, direction, frozenset(swept), against))
 
     def _mm(self, x, y):
         return f"({x * 1000:g}, {y * 1000:g}) mm"
@@ -242,12 +265,18 @@ class RouteGraph:
         for c in cells:
             near.add(c)
             near.update(lay.adjacency[c])
-        lanes = sorted(c for c in near if c in self.lines.lane_cells)
+        if self.free:
+            # free: from and to its own flyway's free slots, lane slots and dock (no turning in a queue)
+            lanes = sorted(c for c in cells if c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane",
+                                                                                                         "dock"))
+        else:
+            lanes = sorted(c for c in near if c in self.lane_cells)
         if not lanes:
-            raise LineError(f"turnSpots: {self._mm(x, y)}: no lane slot on or beside its flyway")
+            raise LineError(f"turnSpots: {self._mm(x, y)}: no {'free' if self.free else 'lane'} slot on or beside its flyway")
         for c in lanes:
-            self._link(self._slot_name(c), name)
-            self._link(name, self._slot_name(c))
+            place = self._owner.get(c, self._slot_name(c))      # (a dock: its own name)
+            self._link(place, name)
+            self._link(name, place)
 
     def _station(self, name, st):
         lay = self.layout
@@ -262,15 +291,21 @@ class RouteGraph:
         if not lay.on_table(x, y):
             raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is not on the table")
         cells = lay.cells_in(lay.square(x, y))
-        if cells & self.lines.lane_cells:
+        if cells & self.lane_cells:
             raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is on a lane (a shuttle held there would block it)")
+        flyway = (math.floor(x / lay.flyway_size), math.floor(y / lay.flyway_size))
+        other = getattr(self, "_fronts", {}).get(flyway)
+        if other is not None:
+            raise LineError(f"stations.{name}: its dock is in front of flyway {flyway}, as {other}'s: one station "
+                            f"in front of a flyway")
+        self._fronts = {**getattr(self, "_fronts", {}), flyway: name}
         self._add(Place(f"D:{name}", "dock", x, y, cells, station=name, rz=rz))
         queue = []
         for k, (qx, qy) in enumerate(_points(st.get("queue", []), f"stations.{name}: queue", 0), start=1):
             cell = lay.cell_at(qx, qy)
             if cell is None:
                 raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is not a slot's centre")
-            if cell in self.lines.lane_cells:
+            if cell in self.lane_cells:
                 raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is on a lane")
             qname = f"Q:{name}:{k}"
             self._add(Place(qname, "queue", qx, qy, frozenset([cell]), station=name, rank=k))
@@ -295,12 +330,54 @@ class RouteGraph:
         chain = list(reversed(station.queue)) + [station.dock]      # the tail first
         for a, b in zip(chain, chain[1:]):
             self._link(a, b)
-        entries = _points(st.get("entry", []), f"stations.{name}: entry", 1)
-        exits = _points(st.get("exit", []), f"stations.{name}: exit", 1)
+        least = 0 if self.free else 1         # free: entered and left from any free neighbour besides
+        entries = _points(st.get("entry", []), f"stations.{name}: entry", least)
+        exits = _points(st.get("exit", []), f"stations.{name}: exit", least)
         for x, y in entries:
             self._link(self._resolve(x, y, f"stations.{name}: entry"), chain[0])
         for x, y in exits:
             self._link(station.dock, self._resolve(x, y, f"stations.{name}: exit"))
+
+    def _spot_cells_free(self, flyway):
+        """Free mode: has this flyway a slot to turn from (a free one, a lane's or a dock's)?"""
+        return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock")
+                   for c in self.layout.flyway_cells(flyway))
+
+    def _free_slots(self):
+        """Free mode: every slot not a lane's, a dock's or a queue's is a place of its own."""
+        lay = self.layout
+        for c in sorted(lay.cells):
+            if c not in self._owner:
+                self._add(Place(self._slot_name(c), "slot", *lay.center(c), frozenset([c])))
+
+    def _free_links(self):
+        """Free mode: a shuttle moves between any two neighbouring slots, both ways, except back from a
+        dock into its own queue and backwards in a queue. A lane is a preferred way (a highway, joined and
+        left anywhere): against it a move is planned ``AGAINST_FACTOR`` slower, so that a shuttle waiting on
+        a lane cannot wall a corner of the table off. A dock or a queue place is entered from any free
+        neighbour (``allowed`` keeps out the shuttles not visiting its station)."""
+        lay = self.layout
+        single = {}
+        for p in self.places.values():
+            if p.kind != "spot" and len(p.cells) == 1:
+                single[next(iter(p.cells))] = p.name
+        for c, a in single.items():
+            pa = self.places[a]
+            for d in lay.adjacency[c]:
+                b = single.get(d)
+                if b is None:
+                    continue
+                pb = self.places[b]
+                if pa.kind == "lane" and pb.kind == "lane":
+                    linked = any(e.to == a for e in self.out[b])
+                    if linked and not any(e.to == b for e in self.out[a]):
+                        self._link(a, b, against=True)     # against the lane's way
+                    elif not linked and not any(e.to == b for e in self.out[a]):
+                        self._link(a, b)                   # two lanes side by side: across
+                    continue
+                if pa.station is not None and pa.station == pb.station:
+                    continue                    # within a station: its chain (forwards)
+                self._link(a, b)
 
     def _check_reachable(self):
         """Every station can be reached from another and left for another (not every one from every one:
@@ -790,6 +867,7 @@ class Planner:
             return intervals[place]
 
         self._furthest = 0                  # the furthest leg the search got to
+        own = g.places[req.start].station   # the station it stands in (its queue or dock), if any
         start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
         if start_iv is None:
             return None
@@ -846,8 +924,8 @@ class Planner:
             # moves along the graph
             limit = WAIT_LIMIT_S.get(p.kind, INF) if state != start else INF
             for e in g.out[place]:
-                if not g.allowed(e.to, station_of(leg), req.end if leg == n else None):
-                    continue
+                if not g.allowed(e.to, station_of(leg), req.end if leg == n else None) and                         not (own is not None and g.places[e.to].station == own):
+                    continue                # (out of the station it stands in: on through its places)
                 q = g.places[e.to]
                 if leg < n and q.kind == "dock" and e.to != docks[leg]:
                     continue
@@ -859,6 +937,8 @@ class Planner:
                     continue
                 d_cont = timing.move(e.distance, from_rest=False)
                 d_rest = timing.move(e.distance, from_rest=True)
+                if e.against:
+                    d_cont, d_rest = d_cont * AGAINST_FACTOR, d_rest * AGAINST_FACTOR
                 for qs, qe in ivs(e.to):
                     if qe <= t:
                         continue
@@ -870,7 +950,7 @@ class Planner:
                         if td > iv[1] or td - t > limit:
                             td = None
                             break
-                        if td + d < qs:
+                        if td + d < qs - 1e-9:          # (a tolerance: qs - d + d may fall short of qs)
                             td = qs - d
                             continue
                         if td + d > qe:
@@ -977,6 +1057,7 @@ class Executor:
                 track.running = [tl.steps[0]]
                 track.target, track.sent, track.expected = old.target, old.sent, old.expected
                 track.origin, track.trail = old.origin, old.trail
+                track.again_at, track.faulted = old.again_at, old.faulted   # (a move stopped: still to send again)
             if old is not None and old.dwell_since is not None:
                 first = next((s for s in tl.steps if s.kind != "wait"), None)
                 cur = old.timeline.steps[old.k] if old.k < len(old.timeline.steps) else None
