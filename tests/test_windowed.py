@@ -1,0 +1,88 @@
+"""Windowed planning (planar.windowed) on the simulated full table: goals one at a time, as a port sends them,
+reached without a collision; with shuttles slower than planned too (stopped moves sent again)."""
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+from planar.planned import RouteGraph, layout_of
+from planar.sim_driver import SimDriver, _travel_time
+from planar.windowed import WindowedTable, WindowedReservations
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = json.loads((ROOT / "config" / "routes" / "sim-full.json").read_text(encoding="utf-8"))
+GRAPH = RouteGraph(layout_of(SPEC), SPEC)
+INFEED = {1: (0.06, 0.18, 0.0), 2: (0.06, 0.06, 0.0), 3: (0.18, 0.06, 0.0)}     # its dock and queue
+
+
+def slow_driver(poses, slow):
+    class Slow(SimDriver):
+        def move(self, xid, x, y, speed, accel):
+            xb = self.xbots[xid]
+            d = math.hypot(x - xb.x, y - xb.y)
+            super().move(xid, x, y, speed / slow, accel / slow ** 2)
+            return _travel_time(d, speed, accel)              # says the planned time, as if on time
+    return Slow(GRAPH.layout, poses, turn_speed=3.0 / slow, turn_accel=10.0 / slow ** 2)
+
+
+def drive(goals, poses=INFEED, slow=1.0, limit=60.0):
+    """Each shuttle sent to its goal (x mm, y mm, rz deg or None); {xid: (ok, when)} and the driver."""
+    sim = slow_driver(poses, slow)
+    wt = WindowedTable(GRAPH, sim)
+    wt.connect(list(poses))
+    done = {}
+    for xid, (x, y, rz) in goals.items():
+        r = sim.read()[xid]
+        target = SimpleNamespace(x=x / 1000, y=y / 1000, rz=math.radians(rz) if rz is not None else r.rz)
+        assert wt.submit(xid, target, lambda ok, error, _, xid=xid: done.setdefault(xid, (ok, sim.now))) == 0
+    t = 0.0
+    while len(done) < len(goals) and t < limit:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    return done, sim, wt
+
+
+def test_the_window_counts_the_others_only_so_far_ahead_and_one_standing_for_good():
+    res = WindowedReservations(0.0, horizon=5.0)
+    res.add(2, {(0, 0)}, 2.0, 3.0)                 # inside the window
+    res.add(2, {(1, 0)}, 7.0, 8.0)                 # beyond it: not there
+    res.add(3, {(2, 0)}, 9.0, math.inf, static=True)    # standing for good: always there
+    assert res.blocked({(0, 0)}, 2.5, 2.6, 1) == 3.0
+    assert res.blocked({(1, 0)}, 7.5, 7.6, 1) is None
+    assert res.safe_intervals({(2, 0)}, 1) == [(0.0, 9.0)]
+
+
+def test_goals_across_the_table_reached_without_a_collision_turned_as_the_stations_are():
+    goals = {1: (660, 660, 0), 2: (540, 300, None), 3: (900, 420, -90)}   # Capping's dock, a buffer, Inspection's
+    done, sim, wt = drive(goals)
+    assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values())
+    assert sim.collisions == []
+    for xid, (x, y, rz) in goals.items():
+        r = sim.read()[xid]
+        assert math.hypot(r.x * 1000 - x, r.y * 1000 - y) < 1.0
+        if rz is not None:
+            assert abs(math.remainder(r.rz - math.radians(rz), 2 * math.pi)) < 0.01
+    assert wt.plans >= 2                            # routed again as it went
+
+
+def test_shuttles_slower_than_planned_still_get_there_stopped_moves_sent_again():
+    goals = {1: (660, 660, 0), 2: (540, 300, None), 3: (900, 420, -90)}
+    done, sim, wt = drive(goals, slow=1.6, limit=90.0)
+    assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values())
+    assert sim.collisions == []
+
+
+def test_shuttles_swapping_places_pass_each_other():
+    poses = {1: (0.30, 0.30, 0.0), 2: (0.66, 0.30, 0.0)}
+    done, sim, wt = drive({1: (660, 300, None), 2: (300, 300, None)}, poses=poses)
+    assert set(done) == {1, 2} and sim.collisions == []
+
+
+def test_a_layout_with_lanes_only_is_refused():
+    import pytest
+    from planar.layout import Layout
+    lab = json.loads((ROOT / "config" / "routes" / "lab.json").read_text(encoding="utf-8"))
+    g = RouteGraph(Layout(cols=3, rows=4, holes=frozenset({(2, 3)})), lab)
+    with pytest.raises(ValueError, match="free route layout"):
+        WindowedTable(g, SimDriver(g.layout, {}))

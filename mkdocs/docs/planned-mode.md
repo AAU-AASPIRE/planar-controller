@@ -30,6 +30,9 @@ The line therefore runs the other way (aaspire-mas `planar_port.CoordinatedTable
 On the simulator that ran six units on three shuttles in 88 s, every shuttle back in the Infeed's queue.
 The route graph below is still what the stations, queues and travel times come from.
 
+The space-time search runs in that setting too, with a short horizon (`planar/windowed.py`, see
+[Windowed paths](#windowed-paths)): the port sends it the same goals it sends the coordinator.
+
 ## The route graph
 
 A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/*.json`, mm and degrees):
@@ -50,21 +53,50 @@ A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/
 | Waiting | Unlimited at docks, in queues, on plain slots and on lane slots: a shuttle waits where it is rather than go round the ring (the others are routed around it). On a turn spot at most 1 s (`WAIT_LIMIT_S`). A station with no queue (the fillers side by side) is waited for at the station before, or on the lane. |
 | Links | An `entry` or `exit` point that is not a lane slot, dock or queue becomes a slot of its own. The lab's Outfeed exits to one, which leads into the Infeed's queue. |
 
+**One station in front of a flyway.** A layout with two docks in front of one flyway is refused.
+
 `RouteGraph.describe()` prints it. Example: the lab's table (`config/routes/lab.json`): arrows are lane
-directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, `.` the missing flyway. The
-stations, in the order a unit visits them: the Infeed (bottom left), the two fillers side by side on the
-left edge (a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom
-right).
+directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, # an unused slot, `.` the
+missing flyway. The stations, in the order a unit visits them: the Infeed (bottom left), the two fillers
+side by side on the left edge (a flyway each; a unit takes either), Stoppering and Capping (top),
+Inspection (right), the Outfeed (bottom right).
 
 ```
 1D1D..
 2>>v..
 3^T>v2
-4^TTv1
-D^TTvD
+D^TTv1
+#^TTvD
 D^TTv2
 D^<<<1
 1234sD
+```
+
+### Free mode
+
+With `"free": true` the graph is the table's grid of slots, as the coordinator's free mode sees it:
+
+- Every slot that is no dock, queue place or lane slot is a place (s). A shuttle moves between any two
+  neighbours, both ways.
+- A lane is a preferred way, a highway joined and left at any slot: against it a move is planned twice as
+  slow (`AGAINST_FACTOR`), so that a shuttle waiting on a lane never walls a corner off.
+- A dock or queue place is entered from any free neighbour, by the shuttles visiting its station; a
+  shuttle standing in a station's places leaves through them, forwards.
+- A shuttle turns on any flyway's centre with the whole flyway free (`turnSpots` may list fewer).
+- `buffers` names the slots where a shuttle waits out of the way.
+- No `entry` or `exit` needed.
+
+The simulation tool's full table (`config/routes/sim-full.json`): one station per edge flyway,
+visited clockwise, each queue along the edge before its station, the Infeed's along the bottom, the
+middle for buffers:
+
+```
+Ds1D1Ds2
+1++++++1
+D+ssss+D
+1+ssss+2
+D++++++1
+123456sD
 ```
 
 ## Routing plans in time
@@ -154,6 +186,23 @@ together, a timeline of each unit's stations (planned and as executed, with the 
 shuttle's trajectory. On the PMC (`--driver pmc`) it first brings the xbots to the Infeed's queue with
 the PMC's auto routing. `config/routes/sim.json` lays the stations out on the simulation tool's table
 (4 × 3, flyway (2, 1) missing).
+
+## Windowed paths
+
+`planar/windowed.py` (`WindowedTable`, experimental) finds the paths for goals sent one at a time, with
+the coordinator's calls (`connect`, `submit`, `pin`, `tick`). aaspire-mas's `CoordinatedTablePort` uses it
+with `paths="windowed"` (`planned_line --paths windowed`): the agents still decide who goes where.
+
+- **A window.** Each shuttle is routed around the others' routes only for the next 5 s (`window_s`);
+  beyond that the table counts as free (windowed cooperative A*). Shuttles standing still count for
+  ever. A route is found whenever a shuttle is not walled in, and quickly.
+- **Routed again** every second (`replan_s`), when a shuttle gets a goal and when one reaches it; the part
+  being driven is always inside a window planned without conflicts.
+- **Executed by dependencies**, as above; a stopped move is sent again.
+- A goal with no route for 15 s is given back failed: the port decides again.
+
+Measured against the coordinator (aaspire-mas `baby/planned_bench.py`, simulated time): see the design log
+(1 Dec 2026).
 
 ## Not yet
 
