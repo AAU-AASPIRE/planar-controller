@@ -1147,6 +1147,7 @@ class Executor:
                     if now >= track.again_at:
                         self._again(xid, track, r, now)
                     continue
+                self._passed(xid, track, r)
                 if not self._arrived(track, r):
                     continue
                 for s in track.running:
@@ -1156,6 +1157,27 @@ class Executor:
                 track.trail = None
                 track.blend, track.extra = None, frozenset()
             self._advance(xid, track, now)
+
+    def _passed(self, xid, track, r):
+        """A straight run in flight: each of its steps done as soon as the shuttle is past the step's end
+        (it has left the slot the step left), not when the whole run arrives. A shuttle waiting for that
+        slot follows at once, not a run of several slots later."""
+        run = track.running
+        if track.blend is not None or len(run) < 2 or len(track.target) != 2 or run[0].direction is None:
+            return
+        steps = track.timeline.steps
+        u = run[0].direction
+        ox, oy = track.origin
+        along = (r.x - ox) * u[0] + (r.y - oy) * u[1]
+        for st in run[:-1]:
+            k = steps.index(st)
+            if (xid, k) in self.done:
+                continue
+            p = self.graph.places[st.to]
+            if along >= (p.x - ox) * u[0] + (p.y - oy) * u[1] - POSITION_TOLERANCE_M:
+                self.done.add((xid, k))
+            else:
+                break
 
     def _arrived(self, track, r):
         if r.state != "idle":
