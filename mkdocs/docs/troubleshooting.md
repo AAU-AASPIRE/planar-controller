@@ -112,6 +112,14 @@ While the simulation tool's window is open, an engine started by `tools/pmc-sim.
 listen; start the simulation from the window then. Right after a disconnect, a new connection may
 fail once with "Socket binding failed"; the next try works.
 
+If every try fails ("no PMC at 127.0.0.1") and the trace log says "Socket binding failed" each time,
+look at the port it names. The engine opens a TCP socket on the same port number as the UDP port
+pmclib sent from. On Windows with Hyper-V or WSL, TCP port ranges are reserved
+(`netsh interface ipv4 show excludedportrange protocol=tcp`). Once Windows hands pmclib UDP ports in
+such a range, every connection fails until the ports it hands out pass the range. Seen on 1 Dec 2026:
+ports 50414 onwards, in the reserved 50360–50459. To pass it, open and close UDP sockets (bound to
+port 0) until the port given is outside every reserved range, then connect.
+
 ### A zone is left on the simulator
 
 pmclib cannot delete a zone. Restart the simulation to clear zones a test defined.

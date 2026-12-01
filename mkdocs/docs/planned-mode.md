@@ -1,0 +1,125 @@
+# Planned mode
+
+The table has two modes:
+
+- **Reactive** (what the coordinator does, in free or [line mode](line-mode.md)): a product agent sends
+  its shuttle somewhere when its step is due (`MoveToPosition`). The table plans paths only for the goals
+  it has at that moment.
+- **Planned** (`planar/planned.py`): the transport agent gives the table each unit's plan, as the product
+  agents negotiated it: the stations it visits in order, when each is booked and for how long, and the
+  unit's priority. The table routes every shuttle's whole way in space and time. It tells the transport
+  agent when each shuttle should reach each station. While running, a shuttle leaves a station only when
+  its product agent says go.
+
+Planned mode is a library with a demo so far. It is not yet behind the OPC UA interface, and
+`python -m planar` does not run it.
+
+## The route graph
+
+A directed graph in XY (`RouteGraph`), read from a route layout (`config/routes/*.json`, mm and degrees):
+
+```json
+{"lanes": [{"name": "ring", "points": [[180, 180], [180, 780], ...], "oneWay": true}],
+ "turnSpots": [[360, 360], [360, 600]],
+ "stations": {"Filling": {"dock": [60, 540, 90], "queue": [[60, 420], [60, 300]],
+                          "entry": [[180, 300]], "exit": [[180, 540]]}, ...}}
+```
+
+| | Rule |
+| --- | --- |
+| Lanes | A shuttle moves along a lane only in its direction (both ways if not `oneWay`), from slot to slot. It leaves a lane only into a station's queue (at an `entry`), onto a turn spot, or from a dock (`exit`). |
+| Turn spots | Only at a flyway's centre, where the PMC turns a shuttle. A turn takes the whole flyway (its four slots) while it lasts, and is reserved like a move. Put turn spots off the lanes where the table allows: then a turn blocks no through traffic. The lab's layout has both inside its ring. A turn spot may also be crossed without turning (a shortcut through the middle). |
+| Docks | A station's transfer point (`[x, y, rz]`), never on a lane: a shuttle held there would block it. A shuttle has the station's orientation there. |
+| Queues | Fixed places before a dock, the one next to it first. Only shuttles visiting that station enter them. They are joined only at the tail and move only forward: first come, first served, no overtaking, no turning (a shuttle turns before it joins). |
+| Waiting | Unlimited at docks, in queues and on plain slots. On a lane slot at most 3 s, on a turn spot at most 1 s (`WAIT_LIMIT_S`). |
+| Links | An `entry` or `exit` point that is not a lane slot, dock or queue becomes a slot of its own. The lab's Outfeed exits to one, which leads into the Infeed's queue. |
+
+`RouteGraph.describe()` prints it. Example: the lab's table (`config/routes/lab.json`): arrows are lane
+directions, D a dock, digits a queue, T a turn spot's flyway, s a link slot, `.` the missing flyway.
+
+```
+1D1D..
+2>>v..
+3^T>v2
+D^TTv1
+1^TTvD
+2^TTv2
+D^<<<1
+1234sD
+```
+
+## Routing plans in time
+
+`Planner.plan(requests)` routes the plans one at a time, in priority order (prioritized planning with
+safe intervals, SIPP):
+
+- A route is a list of timed steps: move, turn, wait, dwell (the station's step), and stay (at the end).
+  Each step holds the slots it sweeps from its start to its end.
+- A plan of lower priority is routed around the reservations of the ones above it, with `MARGIN_S`
+  (0.15 s) between two shuttles on a slot.
+- A shuttle not yet routed holds where it stands only as long as it must. That is its step there, if it is
+  at its next station, then 1.5 s to get out. The ones above it may plan to use the place after that.
+- One that then cannot be routed is moved to the front and all are routed again. Its priority is raised for
+  that plan only; the routes with the fewest left unrouted are kept.
+- After its last station a shuttle ends in its `end` station's queue, as far forward as is free. On the lab
+  table that is the Infeed's.
+
+`conflicts(a, b)` compares two routes in time: the slots both hold at overlapping times. On the lab's table,
+five units' plans routed each as if alone overlap 316 times between all 10 pairs. Routed together, they
+do not overlap, and planning takes about 40 ms.
+
+Times come from the coordinator's motion model: 0.5 m/s, 2 m/s², a turn at 3 rad/s. A straight run costs
+one acceleration, not one per slot.
+
+## Executing by dependencies
+
+The times are estimates, so the `Executor` does not run the routes by the clock. It builds an action
+dependency graph from them: on each slot, whoever was planned to hold it before. A shuttle takes a step
+once every shuttle planned on the step's slots before it has left them. A late shuttle delays the ones
+behind it but cannot cause a collision. Straight moves that are ready are merged into one PMC move. As in
+the coordinator, a move does not go into the trail of another's move that has longer than 0.4 s to go.
+
+At a station the shuttle waits for the product agent's `go` (`PlannedTable.go`): its step there is done.
+A visit with `hold=False` (the Outfeed's unloading) ends after its time.
+
+## Re-planning
+
+`PlannedTable` re-routes every plan from where the shuttles are. A move in flight finishes first, and a
+step under way at a station keeps its shuttle there. It does this when:
+
+- a plan is submitted or changed (`submit`);
+- a unit is rerouted (`reroute`): its step failed, and it goes on to the Outfeed to be scrapped, say. The
+  step it was held at ends;
+- a station is more than 2 s late with its go (`REPLAN_LATE_S`). The step is then assumed to take 2 s
+  more each time.
+
+`schedule(xid)` gives the expected (station, arrive, start, end) for the transport agent to give back to
+the product agent.
+
+## The demo
+
+```sh
+python tools/demo_planned.py                          # the lab's table, the simulated driver
+python tools/demo_planned.py --slow 1.8 --reroute 3   # fillers slower than booked; unit 3 scrapped
+python tools/demo_planned.py --driver pmc --table sim --shuttles 3   # Planar Motor's simulator
+```
+
+Each shuttle carries one unit through Infeed, a filler (alternately Filling and Filling2), Stoppering,
+Capping and Outfeed, then goes back to the Infeed's queue. The demo plays the stations: each sends go
+after its step's time. It writes four figures: the route graph, the routes in (x, y, t) made alone and
+together, a timeline of each unit's stations (planned and as executed, with the re-plans), and each
+shuttle's trajectory. On the PMC (`--driver pmc`) it first brings the xbots to the Infeed's queue with
+the PMC's auto routing. `config/routes/sim.json` lays the stations out on the simulation tool's table
+(4 × 3, flyway (2, 1) missing).
+
+## Not yet
+
+- **Behind the OPC UA interface.** A mode switch, methods to submit a plan, reroute it and say go, and the
+  schedule as a variable. The transport agent then uses them.
+- **Booking times from the table.** The product agents' estimates of travel time do not come from the
+  table yet, so a plan's booked start (`Visit.earliest`) may not match the route. The transport agent then
+  gives the expected times back, and the product agent renews its bookings if they moved.
+- **Faults.** A shuttle in a fault stops; its route stays, and the ones that depend on it wait. A fault
+  should take it out of the plan, and the others should be routed around it.
+- **One graph per layout,** written by hand. The AAS Web UI's Configurator draws lanes, turn spots and the
+  idle area for line mode, but not yet docks and queues.

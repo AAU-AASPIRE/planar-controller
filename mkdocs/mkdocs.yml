@@ -42,6 +42,7 @@ nav:
   - How it works:
       - The planner: planner.md
       - Line mode: line-mode.md
+      - Planned mode: planned-mode.md
       - Speed and payload: speed-and-payload.md
       - Zones: zones.md
   - Developing it:

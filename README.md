@@ -12,6 +12,7 @@ The documentation is in [`mkdocs/docs/`](mkdocs/docs/index.md), for a MkDocs or 
 [getting started](mkdocs/docs/getting-started.md), [configuration](mkdocs/docs/configuration.md),
 [the OPC UA interface](mkdocs/docs/opcua-interface.md), [examples](mkdocs/docs/examples.md),
 [the planner](mkdocs/docs/planner.md), [line mode](mkdocs/docs/line-mode.md),
+[planned mode](mkdocs/docs/planned-mode.md),
 [speed and payload](mkdocs/docs/speed-and-payload.md), [zones](mkdocs/docs/zones.md),
 [architecture](mkdocs/docs/architecture.md), [testing](mkdocs/docs/testing.md) and
 [troubleshooting](mkdocs/docs/troubleshooting.md). This README is the short reference.
@@ -467,6 +468,17 @@ I>>+>>^#     #        a slot of no lane
   lanes, turn spots and idle area on the table as the table's AAS reports it, checks them as the
   controller does, keeps them in the line's AAS as that `PlanarRouting` collection and shows the
   `LINE_LAYOUT` URL to set.
+
+## Planned mode
+
+Instead of being sent somewhere step by step, the table can be given each unit's plan (its stations in
+order, their booked times, its priority) and route every shuttle's way through them in space and time
+(`planar/planned.py`). It routes along a directed route graph of lanes, docks, queues and turn spots
+(`config/routes/`). The routes are made in priority order, each around the ones above it, and run by
+dependencies. At a station a shuttle waits for its product agent's go, and the table routes all again when
+a station is late or a unit is rerouted. A library and a demo so far (`tools/demo_planned.py`, on the
+simulated driver or Planar Motor's simulator), not yet behind the OPC UA interface:
+[planned mode](mkdocs/docs/planned-mode.md).
 
 ## Known limitations
 
