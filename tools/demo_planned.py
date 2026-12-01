@@ -10,8 +10,9 @@ would choose), Stoppering, Capping, Outfeed, back to the Infeed's queue. --tour:
 clockwise round the table from the Infeed. --rounds: that many units per shuttle, one after the other (a
 new plan submitted each time a shuttle is back in the Infeed's queue). The stations send go after their
 step's time (a filler: its booked time times --slow, give or take 10 %). --live: a window shows the run as
-it goes (the shuttles, the route each still has to go, where each has been, the stations' timeline), and
---gif saves it. Writes into --out:
+it goes (the lanes in green, each shuttle with the route it still has to go in its colour, the stations'
+timeline, and the run's log), and --gif saves it. Writes into --out run-log.txt (each unit's plan and the
+times the table gave it, every re-plan: why, and whose times it moved) and:
 
     route-graph.png   the table's directed route graph: lanes, docks, queues, turn spots
     space-time.png    the routes in (x, y, t): made alone (where they would collide) and made together
@@ -47,6 +48,7 @@ TABLES = {
 # the reference categorical palette, in its fixed order (one hue per shuttle)
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK2, GRID, FLYWAY = "#191919", "#666666", "#d9d9d9", "#f2f2f2"
+LANE = "#008a17"           # the lanes in the live view
 FILLERS = ["Filling", "Filling2"]
 SHORT = {"Infeed": "In", "Filling": "Fill", "Filling2": "Fill2", "Stoppering": "Stop", "Capping": "Cap", "Outfeed": "Out"}
 
@@ -107,8 +109,9 @@ def draw_graph(ax, g, faint=False):
             lane = kinds == {"lane"}
             spot = "spot" in kinds
             ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=9 if lane else 7,
-                                         color=INK if lane else INK2, lw=1.6 if lane else 0.9,
-                                         alpha=0.35 if faint else 1.0,
+                                         color=(LANE if faint else INK) if lane else INK2,
+                                         lw=(3.2 if faint else 1.6) if lane else 0.9,
+                                         alpha=(0.55 if lane else 0.3) if faint else 1.0,
                                          ls="-" if not spot else (0, (2, 2)), shrinkA=6, shrinkB=6, zorder=2))
     for name, st in g.stations.items():
         x, y = xy(g, st.dock)
@@ -228,7 +231,8 @@ def main():
         if pmc is not None:
             driver.close()          # every pmclib program must (see tools/pmc-sim.ps1)
     figures(args, g, layout, table, xids, now, track_xy, replans, alone, together, clashes)
-    print(f"figures in {args.out.resolve()}", flush=True)
+    (args.out / "run-log.txt").write_text("\n".join(table.log.lines) + "\n", encoding="utf-8")
+    print(f"figures and run-log.txt in {args.out.resolve()}", flush=True)
     if view is not None:
         view.finish(args.out)
 
@@ -247,7 +251,12 @@ def execute(args, g, driver, pmc, starts):
     priority = itertools.count()
     for xid, k in sorted(xids.items(), key=lambda i: i[1]):
         table.orders[xid] = Order(xid, next(priority), args.recipe(k - 1), "Infeed")
+    log = table.log = RunLog(xids)
+    for xid, k in sorted(xids.items(), key=lambda i: i[1]):
+        log.note(0.0, f"{log.name(xid)}: unit 1's plan in: " + " > ".join(SHORT[v.station] for v in table.orders[xid].visits)
+                 + f" (priority {table.orders[xid].priority})")
     table.replan(0.0)
+    log.follow(table, 0.0)
     for xid in xids:
         outline(xid, table.orders[xid])
     rounds = {xid: 1 for xid in xids}
@@ -278,6 +287,8 @@ def execute(args, g, driver, pmc, starts):
                 # back in the Infeed's queue: its next unit's plan
                 rounds[xid] += 1
                 order = Order(xid, next(priority), args.recipe(xids[xid] - 1), "Infeed")
+                log.note(now, f"{log.name(xid)}: unit {rounds[xid]}'s plan in: "
+                         + " > ".join(SHORT[v.station] for v in order.visits) + f" (priority {order.priority})")
                 table.submit(xid, order.priority, order.visits, "Infeed", now)
                 outline(xid, table.orders[xid])
                 replans.append(now)
@@ -295,6 +306,7 @@ def execute(args, g, driver, pmc, starts):
                 continue
             if now - track.dwell_since >= took_s:
                 table.go(xid, now)
+        log.follow(table, now)
         r = driver.read()
         for xid in xids:
             track_xy[xid].append((now, r[xid].x * 1000, r[xid].y * 1000))
@@ -313,6 +325,68 @@ def execute(args, g, driver, pmc, starts):
     return table, xids, now, track_xy, replans, view
 
 
+class RunLog:
+    """What happened, in words: each unit's plan and the times the table gave it, every re-plan (why, and
+    whose times it moved), each arrival, go and departure. Written to run-log.txt; shown with --live."""
+
+    def __init__(self, xids):
+        self.xids = xids
+        self.lines = []
+        self.seen = 0
+        self.times = {}            # visit id: (xid, station, planned start, planned end)
+
+    def note(self, t, text):
+        self.lines.append(f"{t:6.1f} s  {text}")
+
+    def name(self, xid):
+        return f"shuttle {self.xids.get(xid, xid)}"
+
+    def follow(self, table, now):
+        for t, x, w, d in table.events[self.seen:]:
+            t = now if t is None else t
+            if w == "planned":
+                self._planned(table, t, d)
+            elif w == "late":
+                late = [int(v) for v in d.split(",")]
+                where = ", ".join(f"{self.name(v)} at {table.executor.current(v).visit.station}" for v in late
+                                  if table.executor.current(v) is not None and table.executor.current(v).visit)
+                self.note(t, f"LATE: {where} (behind its plan there: docked late or its step overran): every route made again")
+            elif w == "go":
+                s = table.executor.current(x)
+                station = s.visit.station if s is not None and s.visit is not None else "its station"
+                self.note(t, f"{station}: step done, go for {self.name(x)}")
+            elif w == "arrived":
+                self.note(t, f"{self.name(x)} docked at {d}")
+            elif w == "abandoned":
+                self.note(t, f"{self.name(x)}: its step at {d} failed, the unit is rerouted")
+            elif w in ("unplanned", "refused", "fault"):
+                self.note(t, f"{self.name(x)}: {w} {d}")
+        self.seen = len(table.events)
+
+    def _planned(self, table, t, detail):
+        now = {v.id: (xid, v.station, b, c) for xid, tl in table.timelines.items() for v, a, b, c in tl.visits()}
+        new = {}
+        for vid, (xid, station, b, c) in now.items():
+            if vid not in self.times:
+                new.setdefault(xid, []).append((b, station))
+        moved = sorted(((c - self.times[vid][3], xid, station, self.times[vid][3], c)
+                        for vid, (xid, station, b, c) in now.items() if vid in self.times
+                        and abs(c - self.times[vid][3]) >= 0.5), key=lambda m: -abs(m[0]))
+        self.note(t, f"PLAN {table.replans}: {detail}")
+        for xid, visits in sorted(new.items(), key=lambda i: self.xids.get(i[0], 0)):
+            self.note(t, f"   {self.name(xid)}'s times: " + ", ".join(f"{SHORT[st]} {b:.0f}" for b, st in sorted(visits)))
+        per = {}
+        for m in sorted(moved, key=lambda m: m[3]):           # each shuttle's first step that moved
+            per.setdefault(m[1], []).append(m)
+        for xid, ms in sorted(per.items(), key=lambda i: self.xids.get(i[0], 0)):
+            dt, _, station, before, after = ms[0]
+            more = f", and {len(ms) - 1} later step{'s' if len(ms) > 2 else ''}" if len(ms) > 1 else ""
+            self.note(t, f"   {self.name(xid)}: done at {station} {before:.1f} -> {after:.1f} s ({dt:+.1f}){more}")
+        if not new and not moved:
+            self.note(t, "   no one's times moved")
+        self.times = now
+
+
 class LiveView:
     """The run in a window as it goes: on the table, each shuttle (turned as it is), the route it still has
     to go (dashed) and where it has been; beside it, the stations' timeline: as executed (filled) and as
@@ -323,15 +397,21 @@ class LiveView:
         plt.ion()
         wide = g.layout.cols >= g.layout.rows
         self.fig = plt.figure(figsize=(14, 6.4) if wide else (13, 7.5))
-        grid = self.fig.add_gridspec(1, 2, width_ratios=[1.15, 1] if wide else [0.8, 1], wspace=0.08)
-        self.ax = self.fig.add_subplot(grid[0])
-        self.tl = self.fig.add_subplot(grid[1])
+        grid = self.fig.add_gridspec(2, 2, width_ratios=[1.15, 1] if wide else [0.8, 1], height_ratios=[1, 1.1],
+                                     wspace=0.08, hspace=0.25)
+        self.ax = self.fig.add_subplot(grid[:, 0])
+        self.tl = self.fig.add_subplot(grid[0, 1])
+        self.lg = self.fig.add_subplot(grid[1, 1])
+        self.lg.axis("off")
+        self.log_text = self.lg.text(0, 1, "", va="top", ha="left", family="monospace", fontsize=7.5, color=INK,
+                                     transform=self.lg.transAxes)
         draw_graph(self.ax, g, faint=True)
         self.body, self.trail, self.route, self.label = {}, {}, {}, {}
         for xid, k in xids.items():
             c = SERIES[(k - 1) % 8]
-            self.route[xid], = self.ax.plot([], [], ls=(0, (4, 3)), color=c, lw=1.8, zorder=6)
-            self.trail[xid], = self.ax.plot([], [], color=c, lw=3.0, alpha=0.35, zorder=5, solid_capstyle="round")
+            self.route[xid], = self.ax.plot([], [], color=c, lw=2.6, zorder=6, solid_capstyle="round",
+                                            solid_joinstyle="round")
+            self.trail[xid], = self.ax.plot([], [], color=c, lw=1.0, alpha=0.5, zorder=5)
             self.body[xid] = Polygon([[0, 0]] * 4, closed=True, facecolor=c, edgecolor="white", lw=1.5, zorder=8)
             self.ax.add_patch(self.body[xid])
             self.label[xid] = self.ax.text(0, 0, str(k), ha="center", va="center", color="white", fontsize=10,
@@ -356,7 +436,7 @@ class LiveView:
                        for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             self.body[xid].set_xy(corners)
             self.label[xid].set_position((x, y))
-            pts = track_xy[xid][-600:]
+            pts = track_xy[xid][-100:]                 # the last two seconds or so
             self.trail[xid].set_data([p[1] for p in pts], [p[2] for p in pts])
             track = table.executor.tracks.get(xid)
             line = [(x, y)]
@@ -364,7 +444,8 @@ class LiveView:
                 for s in track.timeline.steps[track.k:]:
                     if s.kind == "move":
                         line.append(xy(g, s.to))
-            self.route[xid].set_data([p[0] for p in line], [p[1] for p in line])
+            shift = (k - (len(self.xids) + 1) / 2) * 9          # side by side where routes share a lane
+            self.route[xid].set_data([p[0] + shift for p in line], [p[1] + shift for p in line])
         said = [e for e in table.events if e[2] not in ("planned", "go")]
         last = said[-1] if said else None
         text = f"t = {now:5.1f} s     plans made: {table.replans}"
@@ -372,6 +453,9 @@ class LiveView:
             who = f"shuttle {self.xids.get(last[1], last[1])}" if last[1] is not None else ""
             text += f"     {last[0]:5.1f} s: {who} {last[2]} {last[3]}"
         self.title.set_text(text)
+        log = getattr(table, "log", None)
+        if log is not None:
+            self.log_text.set_text("\n".join(line[:95] for line in log.lines[-26:]))
         if force or now - self.last_timeline >= 0.5:
             self.last_timeline = now
             self._timeline(now, table, replans)

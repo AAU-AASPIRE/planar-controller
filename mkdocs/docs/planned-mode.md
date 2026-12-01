@@ -102,7 +102,22 @@ the product agent.
 python tools/demo_planned.py                          # the lab's table, the simulated driver
 python tools/demo_planned.py --slow 1.8 --reroute 3   # fillers slower than booked; unit 3 scrapped
 python tools/demo_planned.py --driver pmc --table sim --shuttles 3   # Planar Motor's simulator
+python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live --gif
 ```
+
+`--tour` sends each unit to every station, clockwise from the Infeed. `--rounds` gives each shuttle that
+many units one after the other: a new plan is submitted each time a shuttle is back in the Infeed's queue.
+
+`--live` opens a window while the run goes. It shows:
+
+- the lanes in green;
+- each shuttle, turned as it is, with the route it still has to go in its own colour;
+- the stations' timeline: done and planned;
+- the run's log.
+
+`run-log.txt` keeps that log. It has each unit's plan and the times the table gave it, and every re-plan:
+why (which shuttle is late at which station), and whose finish times it moved and by how much. The plans
+in the demo are fixed; no agents negotiate them yet.
 
 Each shuttle carries one unit through Infeed, a filler (alternately Filling and Filling2), Stoppering,
 Capping and Outfeed, then goes back to the Infeed's queue. The demo plays the stations: each sends go
