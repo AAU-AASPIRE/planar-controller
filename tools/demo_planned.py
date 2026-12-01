@@ -103,12 +103,19 @@ def draw_graph(ax, g, faint=False):
             ax.add_patch(Rectangle((c[0] * pitch, c[1] * pitch), 2 * pitch, 2 * pitch, facecolor="none",
                                    edgecolor=INK2, lw=1.0, ls=(0, (3, 3)), zorder=1))
             ax.plot(p.x * 1000, p.y * 1000, marker="o", ms=9, mfc="white", mec=INK2, mew=1.5, zorder=4)
+    free = getattr(g, "free", False)
+    for name in getattr(g, "buffers", ()):        # where a shuttle waits out of the way
+        bx, by = xy(g, name)
+        ax.add_patch(Rectangle((bx - 40, by - 40), 80, 80, facecolor="none", edgecolor="#b3b3b3", lw=0.9,
+                               ls=(0, (1, 2)), zorder=1))
     for edges in g.out.values():
         for e in edges:
             a, b = xy(g, e.frm), xy(g, e.to)
             kinds = {g.places[e.frm].kind, g.places[e.to].kind}
             lane = kinds == {"lane"}
             spot = "spot" in kinds
+            if free and not lane:
+                continue                      # free: a shuttle goes between any neighbours; the lanes shown
             ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=9 if lane else 7,
                                          color=(LANE if faint else INK) if lane else INK2,
                                          lw=(3.2 if faint else 1.6) if lane else 0.9,
