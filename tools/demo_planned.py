@@ -36,7 +36,7 @@ import matplotlib  # noqa: E402
 
 matplotlib.use("TkAgg" if "--live" in sys.argv else "Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyArrowPatch, Polygon, Rectangle  # noqa: E402
+from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle  # noqa: E402
 
 from planar.layout import Layout  # noqa: E402
 from planar.planned import Order, PlannedTable, Planner, Request, RouteGraph, Visit, conflicts  # noqa: E402
@@ -408,14 +408,19 @@ class LiveView:
         self.log_text = self.lg.text(0, 1, "", va="top", ha="left", family="monospace", fontsize=7.5, color=INK,
                                      transform=self.lg.transAxes)
         draw_graph(self.ax, g, faint=True)
-        self.body, self.trail, self.route, self.label = {}, {}, {}, {}
+        self.body, self.trail, self.route, self.label, self.sticker = {}, {}, {}, {}, {}
         for xid, k in xids.items():
             c = SERIES[(k - 1) % 8]
             self.route[xid], = self.ax.plot([], [], color=c, lw=2.6, zorder=6, solid_capstyle="round",
                                             solid_joinstyle="round")
             self.trail[xid], = self.ax.plot([], [], color=c, lw=1.0, alpha=0.5, zorder=5)
-            self.body[xid] = Polygon([[0, 0]] * 4, closed=True, facecolor=c, edgecolor="white", lw=1.5, zorder=8)
+            # As Planar Motor's tool draws a shuttle: white, a black edge; its colour on a sticker with its number.
+            self.body[xid] = Polygon([[0, 0]] * 4, closed=True, facecolor="white", edgecolor="black", lw=2.0,
+                                     joinstyle="round", zorder=8)
             self.ax.add_patch(self.body[xid])
+            self.sticker[xid] = Circle((0, 0), g.layout.xbot_size * 1000 * 0.22, facecolor=c, edgecolor="none",
+                                       zorder=8.5)
+            self.ax.add_patch(self.sticker[xid])
             self.label[xid] = self.ax.text(0, 0, str(k), ha="center", va="center", color="white", fontsize=10,
                                            fontweight="bold", zorder=9)
         self.title = self.ax.set_title("", fontsize=10, color=INK, loc="left")
@@ -438,6 +443,7 @@ class LiveView:
                        for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             self.body[xid].set_xy(corners)
             self.label[xid].set_position((x, y))
+            self.sticker[xid].set_center((x, y))
             pts = track_xy[xid][-100:]                 # the last two seconds or so
             self.trail[xid].set_data([p[1] for p in pts], [p[2] for p in pts])
             track = table.executor.tracks.get(xid)
