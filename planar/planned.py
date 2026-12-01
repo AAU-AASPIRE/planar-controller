@@ -36,7 +36,7 @@ import json
 import logging
 import math
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
 from .lines import LineError, Lines, LineSpec, Lane, _points
@@ -47,12 +47,15 @@ log = logging.getLogger(__name__)
 INF = math.inf
 MARGIN_S = 0.15            # reservations of two shuttles on a slot are kept this far apart in time
 TURN_SETTLE_S = 0.1        # added to a turn's time
-WAIT_LIMIT_S = {"lane": 3.0, "spot": 1.0}   # the longest a plan keeps a shuttle waiting there
+WAIT_LIMIT_S = {"spot": 1.0}   # the longest a plan keeps a shuttle waiting there (a lane slot: as long as it must)
 REPLAN_LATE_S = 2.0        # a shuttle this late at a station: every plan routed again
 HOLD_EXTRA_S = 2.0         # a station late: its step assumed to take this much longer each time
 STATIC_S = 1.5             # a shuttle not yet routed holds where it stands at least this long
-NODE_LIMIT = 200_000       # states one route's search may expand
+COMMIT_S = 8.0             # and, at a re-plan, the next this many seconds of its last route
+NODE_LIMIT = 20_000        # states one route's search may expand (a route found takes some thousands)
+HOME_NODE_LIMIT = 5_000    # and the way home from the last station (short)
 TRAIL_WAIT_S = 0.4         # as the coordinator: not into the trail of a move with longer than this to go
+OBSTACLE_AGAIN_S = 0.5     # a move the PMC stopped (an obstacle) is sent again no sooner
 WHEN_S = 1.0               # on a place with a wait limit, arrivals this far apart are states of their own
 HEADINGS = (0.0, 90.0, 180.0, -90.0)
 
@@ -77,7 +80,7 @@ class Place:
     y: float
     cells: frozenset           # the slots a shuttle there covers
     station: str | None = None  # a dock's or queue place's: only shuttles visiting that station
-    rz: float | None = None    # a dock's: the orientation a shuttle has there (degrees)
+    rz: float | None = None    # a dock's: the orientation a shuttle has there (degrees; None: any)
     rank: int = 0              # a queue place's: 1 next to the dock, 2 behind it, ...
 
 
@@ -96,7 +99,7 @@ class Station:
     name: str
     dock: str                  # its dock's place
     queue: tuple               # its queue's places, the one next to the dock first
-    rz: float                  # degrees
+    rz: float | None           # degrees; None: any (a point of the line with no module: the Infeed, the Outfeed)
 
 
 def load_spec(source):
@@ -233,9 +236,9 @@ class RouteGraph:
             raise LineError(f"stations.{name}: an object with dock, queue, entry, exit")
         dock = st.get("dock")
         if not (isinstance(dock, list) and len(dock) == 3):
-            raise LineError(f"stations.{name}: dock is [x, y, rz] in mm and degrees")
+            raise LineError(f"stations.{name}: dock is [x, y, rz] in mm and degrees (rz null: any orientation)")
         x, y = dock[0] / 1000.0, dock[1] / 1000.0
-        rz = float(dock[2])
+        rz = None if dock[2] is None else float(dock[2])
         if not lay.on_table(x, y):
             raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is not on the table")
         cells = lay.cells_in(lay.square(x, y))
@@ -548,7 +551,7 @@ class Planner:
         self.node_limit = node_limit
         self.expanded = 0
 
-    def plan(self, requests, fixed=(), alone=False):
+    def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
         flight). alone: each routed as if the others were not there (to compare: ``conflicts``).
 
@@ -558,11 +561,30 @@ class Planner:
 
         One that cannot be routed around those above it (boxed in where it stands, say, or on its way into
         a place they were routed through) is routed first, and all again: its priority is raised for this
-        plan. The routes with the fewest left unrouted are kept."""
+        plan. The routes with the fewest left unrouted are kept.
+
+        previous: {xid: [(cells, t0, t1)]}, each shuttle's last route on its way to its next station, at most
+        ``COMMIT_S`` ahead (not its way back to the end station: the end places are decided at each plan).
+        Until a shuttle is routed again, that much of its last route is held for it: the ones above it are routed
+        around what it was committed to, not through it (on a one-way lane one cannot let another pass
+        but by going all the way round), and a re-plan changes as little as it must. A commitment is a
+        preference: one that has gone stale (the shuttle ahead is late) can leave shuttles without a route,
+        and then the plan is made again without them; the one routing more shuttles is kept."""
         order = self._queue_first(sorted(requests, key=lambda r: (r.priority, r.xid)))
         self._parked = self._parked_in(requests)
         if alone:
+            self._previous = {}
             return self._plan(order, fixed, alone=True)
+        best = self._attempts(order, fixed, previous or {})
+        if best[1] and previous:
+            loose = self._attempts(order, fixed, {})
+            if len(loose[1]) < len(best[1]):
+                best = loose
+        return best
+
+    def _attempts(self, order, fixed, previous):
+        """The routes in this order, the one left unrouted first and all again while that helps."""
+        self._previous = previous
         best = None
         for _ in range(2 * len(order)):
             out, failed = self._plan(order, fixed)
@@ -606,27 +628,61 @@ class Planner:
         return r.t0 + STATIC_S
 
     def _plan(self, order, fixed, alone=False):
+        """Two passes. First every shuttle through its stations, in ``order``, holding its last station only
+        until it can leave. Then home to its end station's queue, in the order the shuttles finish: the
+        first back stops furthest forward, the ones after it behind (first come, first served; routed in
+        ``order`` instead, one routed early but back late would take a place ahead, and the ones back before
+        it could only wait for it to pass, going round). A shuttle with nothing to do goes home at once."""
+        if alone:
+            out, failed = {}, []
+            for r in order:
+                tl = self.route(r, Reservations(self.margin))
+                (failed.append(r) if tl is None else out.__setitem__(r.xid, tl))
+            return out, failed
         res = Reservations(self.margin)
         for xid, cells, t0, t1 in fixed:
             res.add(xid, cells, t0, t1)
-        if not alone:
-            for r in order:
-                res.add(r.xid, self.graph.places[r.start].cells, r.t0, self._held(r), static=True)
-        out, failed = {}, []
         for r in order:
-            if alone:
-                tl = self.route(r, Reservations(self.margin))
-            else:
-                res.drop_static(r.xid)
-                tl = self.route(r, res)
+            idle = r.end is not None and not r.visits          # stands where it is until routed home
+            res.add(r.xid, self.graph.places[r.start].cells, r.t0, INF if idle else self._held(r), static=True)
+            for cells, t0, t1 in self._previous.get(r.xid, ()):
+                if t1 > r.t0:
+                    res.add(r.xid, cells, max(t0, r.t0), t1, static=True)
+        out, failed, finished = {}, [], []
+        for r in order:
+            if r.end is not None and not r.visits:
+                finished.append((r.t0, r, None))
+                continue
+            res.drop_static(r.xid)
+            tl = self.route(r, res, open_end=r.end is not None)
             if tl is None:
                 failed.append(r)
-                if not alone:
-                    res.add(r.xid, self.graph.places[r.start].cells, r.t0, INF, static=True)
+                res.add(r.xid, self.graph.places[r.start].cells, r.t0, INF, static=True)
                 continue
             out[r.xid] = tl
-            if not alone:
-                res.add_timeline(tl)
+            res.add_timeline(tl)
+            if r.end is not None:
+                finished.append((tl.steps[-1].t0, r, tl))
+        for when, r, tl in sorted(finished, key=lambda f: (f[0], f[1].priority, f[1].xid)):
+            res.drop_static(r.xid)
+            last = tl.steps[-1] if tl is not None else None
+            leg = replace(r, start=last.to if last else r.start, rz=last.rz if last else r.rz, visits=[], t0=when,
+                          first=[] if last else r.first)
+            limit, self.node_limit = self.node_limit, min(self.node_limit, HOME_NODE_LIMIT)
+            try:
+                home = self.route(leg, res)
+            finally:
+                self.node_limit = limit
+            if home is None:
+                # No way home now: it stays at its last station (routed again at the next plan).
+                log.warning("xbot %d: no way home to %s", r.xid, r.end)
+                where = leg.start
+                stay = Step("stay", where, where, when, INF, leg.rz, self.graph.places[where].cells)
+                out[r.xid] = Timeline(r.xid, r.priority, (tl.steps[:-1] if tl else list(r.first)) + [stay])
+                res.add(r.xid, stay.cells, when, INF, static=True)
+                continue
+            out[r.xid] = Timeline(r.xid, r.priority, (tl.steps[:-1] if tl else []) + home.steps)
+            res.add_timeline(Timeline(r.xid, r.priority, home.steps))
         return out, failed
 
     def _parked_in(self, requests):
@@ -664,7 +720,7 @@ class Planner:
                 found.append(name)
         return found
 
-    def route(self, req, res):
+    def route(self, req, res, open_end=False):
         """The request's Timeline around the reservations, or None. With an end station: to its place as
         far forward as it can get to (the ones ahead may be taken by then: the next one back)."""
         g = self.graph
@@ -673,8 +729,8 @@ class Planner:
         for v in req.visits:
             if v.station not in g.stations:
                 raise PlanError(f"xbot {req.xid}: no station {v.station}")
-        if req.end is None:
-            return self._route(req, res, None)
+        if req.end is None or open_end:
+            return self._route(req, res, None, open_end)
         for goal in self._end_places(req, res):
             tl = self._route(req, res, goal)
             if tl is not None:
@@ -683,7 +739,7 @@ class Planner:
                 break                       # it did not get through its stations: another end will not help
         return None
 
-    def _route(self, req, res, goal):
+    def _route(self, req, res, goal, open_end=False):
         g, timing = self.graph, self.timing
         visits = list(req.visits)
         n = len(visits)
@@ -734,9 +790,9 @@ class Planner:
                 continue
             place, hd, leg, direction, iv, _ = state
             self._furthest = max(self._furthest, leg)
-            if leg == n and (goal is None or place == goal) and iv[1] == INF:
+            if leg == n and (open_end or ((goal is None or place == goal) and iv[1] == INF)):
                 self.expanded += expanded
-                return self._timeline(req, state, parent, best, visits)
+                return self._timeline(req, state, parent, best, visits, open_end)
             expanded += 1
             if expanded > self.node_limit:
                 log.warning("xbot %d: no route in %d states", req.xid, expanded)
@@ -753,7 +809,7 @@ class Planner:
 
             # its step at the station
             if leg < n and place == docks[leg]:
-                if hd == heading(p.rz):
+                if p.rz is None or hd == heading(p.rz):
                     begin = max(t, visits[leg].earliest)
                     end = begin + visits[leg].duration
                     if end <= iv[1]:
@@ -776,7 +832,7 @@ class Planner:
                 if leg < n and q.kind == "dock" and e.to != docks[leg]:
                     continue
                 if q.kind in ("queue", "dock") and q.station != p.station and \
-                        hd != heading(g.stations[q.station].rz) and leg < n:
+                        g.stations[q.station].rz is not None and hd != heading(g.stations[q.station].rz):
                     continue                # into a queue already turned to its station (no turning there)
                 if leg == n and goal is not None and g.places[e.to].station == req.end and \
                         g.places[e.to].kind in ("dock", "queue") and _beyond(g, e.to, goal):
@@ -802,6 +858,9 @@ class Planner:
                             break
                         later = res.blocked(e.cells, td, td + d, req.xid)
                         if later is not None:
+                            if later == INF:           # held there for good: never
+                                td = None
+                                break
                             td = later
                             continue
                         break
@@ -810,7 +869,7 @@ class Planner:
         self.expanded += expanded
         return None
 
-    def _timeline(self, req, state, parent, best, visits):
+    def _timeline(self, req, state, parent, best, visits, open_end=False):
         actions = []
         s = state
         while parent[s] is not None:
@@ -840,7 +899,9 @@ class Planner:
                     steps.append(Step("wait", place, place, t, begin, rz, cells))
                 steps.append(Step("dwell", place, place, begin, end, rz, cells, visit=visits[leg]))
         last = state[0]
-        steps.append(Step("stay", last, last, best[state], INF, rz, g.places[last].cells))
+        # open end: held only until it leaves (its way home is routed after)
+        until = best[state] + self.margin if open_end else INF
+        steps.append(Step("stay", last, last, best[state], until, rz, g.places[last].cells))
         return Timeline(req.xid, req.priority, steps)
 
 
@@ -867,6 +928,8 @@ class Track:
     dwell_since: float = None
     go: bool = False           # the product agent's go, for the dwell it is at (or about to be)
     late_noted: float = 0.0    # the last time it was found late at a station
+    again_at: float = None     # its move was stopped (an obstacle): sent again from then, the way clear
+    faulted: str = ""          # the fault said (once)
 
 
 class Executor:
@@ -946,14 +1009,30 @@ class Executor:
         return steps[track.k] if track.k < len(steps) else None
 
     def tick(self, now):
-        readings = self.driver.read()
+        readings = self.readings = self.driver.read()
         for xid, track in self.tracks.items():
             r = readings.get(xid)
             if r is None:
                 continue
             if track.running:
                 if r.state == "fault":
-                    self.on_event(now, xid, "fault", r.detail)
+                    if "OBSTACLE" in r.detail and track.again_at is None:
+                        # The PMC stopped the move: something in its way, a shuttle slower than planned. The
+                        # stop cleared, the same move is sent again once the way is clear.
+                        self.on_event(now, xid, "stopped", r.detail)
+                        try:
+                            self.driver.stop(xid)
+                        except Exception as e:  # noqa: BLE001
+                            self.on_event(now, xid, "fault", f"{r.detail}; not cleared: {e}")
+                        track.again_at = now + OBSTACLE_AGAIN_S
+                    elif "OBSTACLE" not in r.detail and track.faulted != r.detail:
+                        track.faulted = r.detail
+                        self.on_event(now, xid, "fault", r.detail)
+                    continue
+                track.faulted = ""
+                if track.again_at is not None:
+                    if now >= track.again_at:
+                        self._again(xid, track, r, now)
                     continue
                 if not self._arrived(track, r):
                     continue
@@ -1039,12 +1118,45 @@ class Executor:
             return
 
     def _in_trail(self, xid, box, now):
+        """Is ``box`` in the trail of another's move with longer than ``TRAIL_WAIT_S`` to go: by the time its
+        driver said, or by where it is (a shuttle may be slower than said)."""
+        readings = getattr(self, "readings", {})
         for other, t in self.tracks.items():
             if other == xid or t.trail is None or not overlap(box, t.trail):
                 continue
             if t.expected - (now - t.sent) > TRAIL_WAIT_S:
                 return True
+            r = readings.get(other)
+            if r is not None and len(t.target) == 2 and r.state != "idle":
+                left = math.hypot(r.x - t.target[0], r.y - t.target[1])
+                if left / self.timing.speed > TRAIL_WAIT_S:
+                    return True
         return False
+
+    def _again(self, xid, track, r, now):
+        """A stopped move sent again (or a stopped turn), once the way is clear."""
+        if len(track.target) == 1:
+            try:
+                track.expected = self.driver.rotate(xid, track.target[0])
+            except Exception as e:  # noqa: BLE001
+                self.on_event(now, xid, "refused", str(e))
+                track.again_at = now + OBSTACLE_AGAIN_S
+                return
+        else:
+            box = self.layout.ahead((r.x, r.y), track.target)
+            if self._in_trail(xid, box, now):
+                track.again_at = now + 0.1
+                return
+            try:
+                track.expected = self.driver.move(xid, track.target[0], track.target[1], self.timing.speed,
+                                                  self.timing.accel)
+            except Exception as e:  # noqa: BLE001
+                self.on_event(now, xid, "refused", str(e))
+                track.again_at = now + OBSTACLE_AGAIN_S
+                return
+            track.trail = self.layout.trail((r.x, r.y), track.target)
+        track.sent, track.again_at = now, None
+        self.on_event(now, xid, "again", "")
 
     def finished(self):
         """Every shuttle at the end of its route."""
@@ -1153,12 +1265,34 @@ class PlannedTable:
                 gone = {s.visit for s in track.timeline.steps[:track.k] if s.kind == "dwell"}
                 visits = [v for v in visits if v not in gone]
                 order.visits = [v for v in order.visits if v not in gone]
-            requests.append(Request(xid, order.priority, place, rz, visits, order.end, t0, first))
+            requests.append(Request(xid, (self._due(xid, place, visits), order.priority), place, rz, visits, order.end,
+                                    t0, first))
         return requests, fixed
+
+    def _due(self, xid, place, visits):
+        """How far the shuttle is from its next station along the route graph (s; 0: docked there): the
+        order the table routes the shuttles in. On a one-way lane one cannot go before the one ahead of it
+        but by sending that one all the way round, so the one ahead is routed first; the units' priority
+        orders the stations' bookings, and decides between shuttles as far."""
+        if not visits:
+            return INF
+        dock = self.graph.stations[visits[0].station].dock
+        return 0.0 if place == dock else self.graph.distances_to(dock, self.timing.speed).get(place, INF)
 
     def replan(self, now, dropped=None):
         requests, fixed = self._requests(now, dropped)
-        timelines, failed = self.planner.plan(requests, fixed)
+        previous = {}
+        for xid, tl in self.timelines.items():
+            track = self.executor.tracks.get(xid)
+            if track is not None and xid != dropped:
+                held = []
+                for st in tl.steps[track.k:]:          # on its way to its next station, no further
+                    if st.kind in ("dwell", "stay") or st.t0 >= now + COMMIT_S:
+                        break
+                    if not st.sent:
+                        held.append((st.cells, st.t0, min(st.t1, now + COMMIT_S)))
+                previous[xid] = held
+        timelines, failed = self.planner.plan(requests, fixed, previous=previous)
         self.failed = failed
         for r in failed:
             # No route: it stays where it is (or will be: a move in flight finishes), held there for ever.

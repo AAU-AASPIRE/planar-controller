@@ -1,11 +1,11 @@
 {
-  "comment": "Planar Motor's simulation tool's table (4 x 3 flyways, flyway (2, 1) missing) in planned mode. A one-way ring clockwise round the hole. Stations on the edges in the order a unit visits them: the Infeed (bottom left), the two fillers side by side right after it (left edge; a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right). A turn spot inside the ring, free of traffic, and three where the ring passes, used when no other shuttle needs them then. Shuttles start in the Infeed's queue along the bottom edge and go back to it from the Outfeed.",
+  "comment": "Planar Motor's simulation tool's table (4 x 3 flyways, flyway (2, 1) missing) in planned mode. A one-way ring clockwise round the hole. Stations on the edges in the order a unit visits them: the Infeed (bottom left), the two fillers side by side right after it (left edge; a unit takes either), Stoppering and Capping (top), Inspection (right), the Outfeed (bottom right). A turn spot inside the ring, free of traffic, and three where the ring passes, used when no other shuttle needs them then. Shuttles start in the Infeed's queue along the bottom edge and go back to it from the Outfeed. The Infeed and the Outfeed are points of the line with no module: a shuttle may stand there turned any way (rz null), so it need not turn on its way to them.",
   "lanes": [
     {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
   ],
   "turnSpots": [[360, 360], [600, 600], [840, 600], [600, 120]],
   "stations": {
-    "Infeed":     {"dock": [60, 180, 0],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60], [540, 60], [660, 60]],
+    "Infeed":     {"dock": [60, 180, null],    "queue": [[60, 60], [180, 60], [300, 60], [420, 60], [540, 60], [660, 60]],
                    "entry": [[780, 60]], "exit": [[180, 180]]},
     "Filling":    {"dock": [60, 300, 90],   "entry": [[180, 300]], "exit": [[180, 300]]},
     "Filling2":   {"dock": [60, 420, 90],   "entry": [[180, 420]], "exit": [[180, 420]]},
@@ -15,7 +15,7 @@
                    "entry": [[300, 540]], "exit": [[420, 540]]},
     "Inspection": {"dock": [900, 420, -90], "queue": [[900, 540]],
                    "entry": [[780, 540]], "exit": [[780, 420]]},
-    "Outfeed":    {"dock": [900, 60, 0],    "queue": [[900, 180]],
+    "Outfeed":    {"dock": [900, 60, null],    "queue": [[900, 180]],
                    "entry": [[780, 180]], "exit": [[780, 60]]}
   }
 }

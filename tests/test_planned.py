@@ -130,7 +130,8 @@ def test_turns_only_on_turn_spots_and_queues_first_come_first_served():
                 assert g.places[s.frm].kind == "queue" or s.to == g.stations[g.places[s.to].station].queue[-1]
         for v, _, _, _ in tl.visits():         # at the dock with the station's orientation
             dwell = next(s for s in tl.steps if s.kind == "dwell" and s.visit is v)
-            assert dwell.rz % 360 == g.stations[v.station].rz % 360
+            want = g.stations[v.station].rz
+            assert want is None or dwell.rz % 360 == want % 360        # (None: the Infeed, the Outfeed: any)
     for name, st in g.stations.items():
         tail = st.queue[-1] if st.queue else st.dock
         joined = sorted((s.t1, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "move" and s.to == tail
