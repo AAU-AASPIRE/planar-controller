@@ -24,6 +24,12 @@ sends is one. Shuttles with no goal (parked, waiting, held at a station: ``pin``
 routed around them. Order: the port's priority (``priority``: a function of the shuttle, lower first),
 with the shuttles in a station's queue front first. A goal not reached because no route was found for
 ``blocked_s`` is given back failed (``ErrorID.BLOCKED``): the port decides again.
+
+A station visit can also be one goal (``visit``): the station's dock by way of its queue. Where in the
+queue the shuttle stops on the way is then decided here at each re-plan (``_targets``, the rules a port
+follows: the first of the station's visitors to the dock when it is free, the others up the queue as far as
+the places ahead are free, never past another), so a shuttle moving up the queue is routed on as soon as
+the place ahead frees, without stopping where it was going first.
 """
 
 import heapq
@@ -116,6 +122,8 @@ class WindowedTable:
         self.connected = False
         self.xids = []
         self.goals = {}            # xid: [place, finished, since when it had no route (None: it has one)]
+        self.visits = {}           # xid: (the station's dock and queue, places to wait aside): goal its dock
+        self.targets = {}          # xid: where a visiting shuttle is going for now (its last plan's)
         self.pinned = set()
         self.priority = lambda xid: xid
         self.timelines = {}
@@ -154,6 +162,28 @@ class WindowedTable:
         self._next = -INF                          # routed at the next tick
         return ErrorID.NONE
 
+    def visit(self, xid, chain, finished, aside=()):
+        """A station visit as one goal: to ``chain[0]`` (the station's dock) by way of the rest of
+        ``chain`` (its queue, the place next to the dock first), stopping in the queue as long as the places
+        ahead are taken; ``aside``: places to wait on should it stand on another station's dock with no
+        place of the queue free (no holding one station while waiting for another). ``finished(ok, error,
+        None)`` once at the dock."""
+        if xid in self.goals:
+            return ErrorID.BUSY
+        if any(p not in self.graph.places for p in chain):
+            return ErrorID.OUT_OF_RANGE
+        self.goals[xid] = [chain[0], finished, None]
+        self.visits[xid] = (tuple(chain), tuple(a for a in aside if a in self.graph.places))
+        self._next = -INF
+        return ErrorID.NONE
+
+    def cancel(self, xid):
+        """Its goal dropped (not finished): it stands where its move in flight ends."""
+        self.goals.pop(xid, None)
+        self.visits.pop(xid, None)
+        self.targets.pop(xid, None)
+        self._next = -INF
+
     def tick(self, now):
         self._now = now
         self.executor.tick(now)
@@ -161,9 +191,13 @@ class WindowedTable:
             place, finished, unrouted = self.goals[xid]
             if self._there(xid, place):
                 del self.goals[xid]
+                self.visits.pop(xid, None)
+                self.targets.pop(xid, None)
                 finished(True, None, None)
             elif unrouted is not None and now - unrouted > self.blocked_s:
                 del self.goals[xid]
+                self.visits.pop(xid, None)
+                self.targets.pop(xid, None)
                 self._event(now, xid, "blocked", place)
                 finished(False, ErrorID.BLOCKED, None)
         if self.goals and now >= self._next:
@@ -207,16 +241,86 @@ class WindowedTable:
                                f"route graph")
         return place, math.degrees(r.rz), now, None
 
+    def _targets(self, starts):
+        """Each visiting shuttle's place for now: of a station's visitors the first (``priority``) to the
+        dock when it is free; the others, the ones in the queue front first, up the queue (not to the dock)
+        as far as the places ahead are free, never past another, else where they are in it. A place once
+        given is kept (the one sent to the dock keeps it; the ones sent into the queue come before the ones
+        newly come). One not in the queue with no place free there stands where it is, or, on another
+        station's dock that another is to go to, waits aside (the free place of ``aside`` nearest its own
+        station's dock). Taken: where shuttles with no goal stand, where the others are going, and a dock a
+        visitor of another station stands on."""
+        g = self.graph
+        prev = self.targets
+        taken = set()
+        for xid, place in starts.items():
+            if xid not in self.goals:
+                taken |= g.places[place].cells
+            elif xid not in self.visits:
+                taken |= g.places[self.goals[xid][0]].cells
+            elif g.places[place].kind == "dock" and place != self.visits[xid][0][0]:
+                taken |= g.places[place].cells
+
+        def free(p):
+            return not (g.places[p].cells & taken)
+
+        out, by_chain = {}, {}
+        for xid in sorted(self.visits):
+            if xid in starts:
+                by_chain.setdefault(self.visits[xid][0], []).append(xid)
+        for chain, xs in by_chain.items():
+            rank_of = {p: i for i, p in enumerate(chain)}
+            holder = [x for x in xs if prev.get(x) == chain[0]]     # sent to the dock: it keeps it
+            first = holder[0] if holder else min(xs, key=lambda x: (self.priority(x), x))
+            if free(chain[0]):
+                out[first] = chain[0]
+                taken |= g.places[chain[0]].cells
+
+            def order(x):       # in the queue front first, then the ones sent into it (as far forward), the rest
+                if starts[x] in rank_of:
+                    return (0, rank_of[starts[x]], self.priority(x), x)
+                if prev.get(x) in rank_of:
+                    return (1, rank_of[prev[x]], self.priority(x), x)
+                return (2, 0, self.priority(x), x)
+            for x in sorted((x for x in xs if x not in out), key=order):
+                rank = rank_of.get(starts[x], len(chain))
+                best = None
+                for i in range(rank - 1, 0, -1):
+                    if not free(chain[i]):
+                        break
+                    best = chain[i]
+                if best is None and rank < len(chain):
+                    best = starts[x]                       # where it is in the queue
+                out[x] = best
+                if best is not None:
+                    taken |= g.places[best].cells
+        wanted = {c[0] for c, _ in self.visits.values()} | {gl[0] for x, gl in self.goals.items() if x not in self.visits}
+        for x in sorted(x for x, p in out.items() if p is None):
+            here, (chain, aside) = starts[x], self.visits[x]
+            p = here
+            if g.places[here].kind == "dock" and here in wanted:
+                d = g.places[chain[0]]
+                free_aside = [a for a in aside if free(a)]
+                if free_aside:
+                    p = min(free_aside, key=lambda a: abs(g.places[a].x - d.x) + abs(g.places[a].y - d.y))
+            out[x] = p
+            taken |= g.places[p].cells
+        return out
+
     def _plan(self, now):
         g = self.graph
         readings = self.driver.read()
         res = WindowedReservations(self.margin, now + self.window_s)
         requests, stands, goal_of = [], {}, {}
+        starts = {}
         for xid in self.xids:
             r = readings.get(xid)
-            if r is None:
-                continue
-            place, rz, t0, first = self._start(xid, r, now)
+            if r is not None:
+                starts[xid] = self._start(xid, r, now)
+        targets = self._targets({x: s[0] for x, s in starts.items() if readings[x].state != "off"})
+        self.targets = {x: p for x, p in targets.items()}
+        for xid, (place, rz, t0, first) in starts.items():
+            r = readings[xid]
             firsts = [first] if first is not None else []
             if first is not None:
                 res.add(xid, first.cells, now, t0)
@@ -225,8 +329,8 @@ class WindowedTable:
                 stands[xid] = (place, rz, t0, firsts)
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
-            goal_of[xid] = goal[0]
-            req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal[0]].station, t0=t0,
+            goal_of[xid] = targets.get(xid, goal[0])
+            req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal_of[xid]].station, t0=t0,
                           first=firsts)
             requests.append(req)
         # the route each had to the same goal: kept where it is about as quick (``stable_s``)

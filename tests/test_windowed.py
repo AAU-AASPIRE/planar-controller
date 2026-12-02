@@ -124,3 +124,35 @@ def test_joint_ccbs_routes_reach_their_goals_without_a_collision():
     poses = {1: (0.30, 0.30, 0.0), 2: (0.66, 0.30, 0.0)}       # head on: the joint search resolves it
     done, sim, wt = drive({1: (660, 300, None), 2: (300, 300, None)}, poses=poses, joint=True)
     assert set(done) == {1, 2} and sim.collisions == [] and wt.joint_stats["fallback"] == 0
+
+
+def test_a_visit_is_one_goal_the_queue_taken_in_order_and_moved_up_without_the_port():
+    sim = slow_driver(INFEED, 1.0)
+    wt = WindowedTable(GRAPH, sim, stable_s=0.5)
+    wt.priority = lambda xid: xid                                # 1 first, then 2, then 3
+    wt.connect(list(INFEED))
+    st = GRAPH.stations["Inspection"]
+    chain = [st.dock, *st.queue]
+    aside = [GRAPH.place_at(b[0] / 1000, b[1] / 1000) for b in GRAPH.spec["buffers"]]
+    arrived, seen = [], {}
+    for xid in INFEED:
+        assert wt.visit(xid, chain, lambda ok, error, _, xid=xid: arrived.append((xid, ok, sim.now)),
+                        aside=aside) == 0
+    t, held = 0.0, {}
+    while len(arrived) < 3 and t < 120.0:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+        for x, place in wt.targets.items():
+            seen.setdefault(x, set()).add(place)
+        for x, ok, when in arrived:
+            if x not in held:
+                held[x] = when
+                wt.pin(x, True)                                  # at the station for 3 s
+            elif x in wt.pinned and t - held[x] > 3.0:
+                wt.pin(x, False)
+                r = SimpleNamespace(x=0.3 + 0.12 * x, y=0.3, rz=0.0)   # then away (each to a buffer)
+                assert wt.submit(x, r, lambda *a: None) == 0
+    assert [x for x, ok, _ in arrived] == [1, 2, 3] and all(ok for _, ok, _ in arrived)
+    assert sim.collisions == []
+    assert st.queue[0] in seen[2] and st.queue[1] in seen[3]     # waited in the queue, in order
