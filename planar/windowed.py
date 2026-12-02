@@ -26,6 +26,8 @@ with the shuttles in a station's queue front first. A goal not reached because n
 ``blocked_s`` is given back failed (``ErrorID.BLOCKED``): the port decides again.
 """
 
+import heapq
+import itertools
 import logging
 import math
 
@@ -37,6 +39,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_S = 5.0             # the others' routes are kept clear of this far ahead
 REPLAN_S = 1.0             # and every shuttle routed again this often (while any has a goal)
+JOINT_NODES = 60           # a joint (conflict-based) search gives up after this many nodes
 BLOCKED_S = 15.0           # a goal with no route this long: given back failed
 
 
@@ -90,10 +93,11 @@ class WindowedTable:
     """The paths for the goals a port sends (see the module's description)."""
 
     def __init__(self, graph, driver, *, timing=Timing(), margin=MARGIN_S, window_s=WINDOW_S, replan_s=REPLAN_S,
-                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False):
+                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False, joint=False, joint_nodes=JOINT_NODES):
         """``stable_s``: a shuttle keeps the route it had unless another arrives at least about that much
         sooner (0: re-routed whenever another is quicker at all); ``simple``: of routes as quick, the one
-        with fewer changes of direction."""
+        with fewer changes of direction; ``joint``: the routes found together by a conflict-based search
+        (CCBS) over the same space-time search, ``joint_nodes`` nodes at most, else in priority order."""
         if not getattr(graph, "free", False):
             raise ValueError("windowed paths need a free route layout (\"free\": true): with lanes only, a "
                              "goal off the graph (a buffer) cannot be routed to")
@@ -105,6 +109,8 @@ class WindowedTable:
         self.window_s, self.replan_s, self.blocked_s = window_s, replan_s, blocked_s
         self.planner = Planner(graph, timing, margin)
         self.planner.quantum, self.planner.simple = stable_s, simple
+        self.joint, self.joint_nodes = joint, joint_nodes
+        self.joint_stats = {"joint": 0, "fallback": 0, "nodes": 0}
         self.events = []
         self.executor = Executor(graph, driver, timing, self._event)
         self.connected = False
@@ -231,8 +237,8 @@ class WindowedTable:
                 self._prefer[xid] = frozenset((s.frm, s.to) if s.kind == "move" else ("turn", s.frm)
                                               for s in old.steps if s.kind in ("move", "turn"))
         order = self.planner._queue_first(sorted(requests, key=lambda q: (q.priority, q.xid)))
-        best = None
-        for _ in range(max(1, len(order))):
+        best = self._joint(order, res, goal_of, now) if self.joint and len(order) > 1 else None
+        for _ in range(0 if best is not None else max(1, len(order))):
             out, failed = self._route_all(order, res, goal_of)
             if best is None or len(failed) < len(best[1]):
                 best = (out, failed)
@@ -254,6 +260,79 @@ class WindowedTable:
         self.timelines = timelines
         self.executor.load(timelines, now)
         self.plans += 1
+
+    def _joint(self, order, base, goal_of, now):
+        """The routes found together (a conflict-based search, CCBS, its low level this module's space-time
+        search): each routed alone around what is fixed (moves in flight, shuttles standing); the earliest
+        conflict within the window between two routes branched on, one or the other kept off those slots
+        while the other holds them, and only that one routed again; the conflict-free set with the least
+        sum of arrivals. ({xid: Timeline}, []), or None when none is found within ``joint_nodes`` nodes (the
+        routes are then made in priority order)."""
+        horizon = now + self.window_s
+        reqs = {q.xid: q for q in order}
+        prefer = getattr(self, "_prefer", {})
+
+        def route(xid, constraints):
+            res = base.copy()
+            for cells, a, b in constraints:                 # kept off these slots then (held by no one)
+                res.add(-1, cells, a, b)
+            return self.planner._route(reqs[xid], res, goal_of[xid], prefer=prefer.get(xid, frozenset()))
+
+        def cost(paths):
+            return sum(tl.end for tl in paths.values())
+
+        def first_conflict(paths):
+            found = None
+            xs = sorted(paths)
+            for i, a in enumerate(xs):
+                for b in xs[i + 1:]:
+                    for sa in paths[a].steps:
+                        if sa.t0 >= horizon:
+                            break
+                        for sb in paths[b].steps:
+                            if sb.t0 >= horizon:
+                                break
+                            common = sa.cells & sb.cells
+                            if not common or not (sa.t0 < sb.t1 + self.margin and sb.t0 < sa.t1 + self.margin):
+                                continue
+                            if sa.sent and sb.sent:                   # both in flight: nothing to choose
+                                continue
+                            t = max(sa.t0, sb.t0)
+                            if found is None or t < found[0]:
+                                found = (t, a, sa, b, sb, common)
+            return found
+
+        paths = {}
+        for xid in reqs:
+            tl = route(xid, [])
+            if tl is None:
+                return None
+            paths[xid] = tl
+        tie = itertools.count()
+        heap = [(cost(paths), next(tie), {x: () for x in reqs}, paths)]
+        nodes = 0
+        while heap and nodes < self.joint_nodes:
+            _, _, constraints, paths = heapq.heappop(heap)
+            nodes += 1
+            conflict = first_conflict(paths)
+            if conflict is None:
+                self.joint_stats["joint"] += 1
+                self.joint_stats["nodes"] += nodes
+                return paths, []
+            _, a, sa, b, sb, common = conflict
+            for me, mine, theirs in ((a, sa, sb), (b, sb, sa)):
+                if mine.sent:                              # its move in flight cannot change
+                    continue
+                kept = constraints[me] + ((common, theirs.t0, theirs.t1),)
+                tl = route(me, kept)
+                if tl is None:
+                    continue
+                child = dict(paths)
+                child[me] = tl
+                heapq.heappush(heap, (cost(child), next(tie), {**constraints, me: kept}, child))
+        self.joint_stats["fallback"] += 1
+        self.joint_stats["nodes"] += nodes
+        return None
 
     def _route_all(self, order, base, goal_of):
         """Each in ``order`` around the ones before it: ({xid: Timeline}, [requests not routed])."""

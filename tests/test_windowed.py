@@ -112,3 +112,15 @@ def test_stable_and_simple_routes_still_reach_their_goals_without_a_collision():
         done, sim, wt = drive(goals, slow=1.3, limit=90.0, **options)
         assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values()), options
         assert sim.collisions == [], options
+
+
+def test_joint_ccbs_routes_reach_their_goals_without_a_collision():
+    goals = {1: (660, 660, 0), 2: (540, 300, None), 3: (900, 420, -90)}
+    for slow in (1.0, 1.4):
+        done, sim, wt = drive(goals, slow=slow, limit=90.0, joint=True, stable_s=0.5)
+        assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values())
+        assert sim.collisions == []
+        assert wt.joint_stats["joint"] > 0                      # found together, not in priority order
+    poses = {1: (0.30, 0.30, 0.0), 2: (0.66, 0.30, 0.0)}       # head on: the joint search resolves it
+    done, sim, wt = drive({1: (660, 300, None), 2: (300, 300, None)}, poses=poses, joint=True)
+    assert set(done) == {1, 2} and sim.collisions == [] and wt.joint_stats["fallback"] == 0
