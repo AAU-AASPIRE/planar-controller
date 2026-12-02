@@ -165,14 +165,18 @@ class RouteGraph:
                             f"{', ' + str(sorted(holes)) + ' missing' if holes else ', none missing'}; this table is "
                             f"{layout.cols} x {layout.rows}"
                             f"{', ' + str(sorted(layout.holes)) + ' missing' if layout.holes else ', none missing'}")
-        lanes = []
+        lanes, strict = [], set()
         for k, lane in enumerate(spec.get("lanes") or []):
             name = str(lane.get("name", f"lane {k + 1}"))
             lanes.append(Lane(name, _points(lane.get("points"), f"{name}: points", 2), bool(lane.get("oneWay", False))))
+            if lane.get("strict"):                 # free mode: its way only, never against it
+                strict.add(name)
         if not lanes and not self.free:
             raise LineError("the route layout: lanes, at least one")
         self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), layout) if lanes else None
         self.lane_cells = self.lines.lane_cells if lanes else frozenset()
+        self.strict_cells = frozenset(c for lane, cells in (self.lines.lanes if lanes else ()) if lane.name in strict
+                                      for c in cells)
         for _, cells in (self.lines.lanes if lanes else ()):
             for c in cells:
                 if c not in self._owner:
@@ -378,7 +382,8 @@ class RouteGraph:
                 if pa.kind == "lane" and pb.kind == "lane":
                     linked = any(e.to == a for e in self.out[b])
                     if linked and not any(e.to == b for e in self.out[a]):
-                        self._link(a, b, against=True)     # against the lane's way
+                        if not (c in self.strict_cells and d in self.strict_cells):
+                            self._link(a, b, against=True)     # against the lane's way (a strict lane: never)
                     elif not linked and not any(e.to == b for e in self.out[a]):
                         self._link(a, b)                   # two lanes side by side: across
                     continue

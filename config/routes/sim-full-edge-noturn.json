@@ -1,0 +1,190 @@
+{
+  "comment": "A variant of sim-full-edge for comparison: every station takes a shuttle turned any way (a round vial at the shuttle's centre is the same from every side), so no shuttle turns. Whether the stations allow it is the user's call; this measures what the turns cost.",
+  "variant": "edge queues, inner ring, no turns",
+  "table": {
+    "cols": 4,
+    "rows": 3,
+    "holes": []
+  },
+  "free": true,
+  "turnSpots": [
+    [
+      360,
+      360
+    ],
+    [
+      600,
+      360
+    ]
+  ],
+  "buffers": [],
+  "stations": {
+    "Infeed": {
+      "dock": [
+        60,
+        180,
+        null
+      ],
+      "queue": [
+        [
+          60,
+          60
+        ],
+        [
+          180,
+          60
+        ],
+        [
+          300,
+          60
+        ],
+        [
+          420,
+          60
+        ],
+        [
+          540,
+          60
+        ],
+        [
+          660,
+          60
+        ]
+      ]
+    },
+    "Filling": {
+      "dock": [
+        60,
+        420,
+        null
+      ],
+      "queue": [
+        [
+          60,
+          300
+        ],
+        [
+          180,
+          300
+        ]
+      ]
+    },
+    "Filling2": {
+      "dock": [
+        60,
+        660,
+        null
+      ],
+      "queue": [
+        [
+          60,
+          540
+        ]
+      ]
+    },
+    "Stoppering": {
+      "dock": [
+        420,
+        660,
+        null
+      ],
+      "queue": [
+        [
+          300,
+          660
+        ],
+        [
+          300,
+          540
+        ]
+      ]
+    },
+    "Capping": {
+      "dock": [
+        660,
+        660,
+        null
+      ],
+      "queue": [
+        [
+          540,
+          660
+        ],
+        [
+          540,
+          540
+        ]
+      ]
+    },
+    "Inspection": {
+      "dock": [
+        900,
+        420,
+        null
+      ],
+      "queue": [
+        [
+          900,
+          540
+        ],
+        [
+          900,
+          660
+        ],
+        [
+          780,
+          660
+        ]
+      ]
+    },
+    "Outfeed": {
+      "dock": [
+        900,
+        60,
+        null
+      ],
+      "queue": [
+        [
+          900,
+          180
+        ],
+        [
+          900,
+          300
+        ],
+        [
+          780,
+          300
+        ]
+      ]
+    }
+  },
+  "lanes": [
+    {
+      "name": "inner ring",
+      "points": [
+        [
+          300,
+          300
+        ],
+        [
+          300,
+          420
+        ],
+        [
+          660,
+          420
+        ],
+        [
+          660,
+          300
+        ],
+        [
+          300,
+          300
+        ]
+      ],
+      "oneWay": true
+    }
+  ]
+}

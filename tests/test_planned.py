@@ -244,7 +244,8 @@ def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
 
 def test_a_route_layout_says_its_table_and_is_refused_on_another():
     from planar.planned import layout_of, table_of
-    for name in ("lab", "sim", "sim-full", "sim-full-edge", "sim-full-bare"):
+    for name in ("lab", "sim", "sim-full", "sim-full-edge", "sim-full-bare", "sim-full-edge-midturn",
+                 "sim-full-edge-strict", "sim-full-edge-noturn"):
         spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
         RouteGraph(layout_of(spec), spec)                       # fits the table it says
     holed = json.loads((ROOT / "config" / "routes" / "sim.json").read_text(encoding="utf-8"))
@@ -286,3 +287,11 @@ def test_free_mode_plans_routed_in_priority_order_do_not_collide():
     out, failed = Planner(g).plan(reqs)
     assert not failed and len(out) == 3
     assert all(not conflicts(out[a], out[b]) for a, b in itertools.combinations(out, 2))
+
+
+def test_a_strict_lane_is_one_way_without_exception():
+    from planar.planned import layout_of
+    for name, against in (("sim-full-edge-midturn", True), ("sim-full-edge-strict", False)):
+        spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
+        g = RouteGraph(layout_of(spec), spec)
+        assert any(e.against for edges in g.out.values() for e in edges) is against, name
