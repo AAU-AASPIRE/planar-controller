@@ -41,6 +41,18 @@ _MOVING = {pm.XBOTSTATE.XBOT_MOTION, pm.XBOTSTATE.XBOT_WAIT, pm.XBOTSTATE.XBOT_S
            pm.XBOTSTATE.XBOT_HOLDPOSITION, pm.XBOTSTATE.XBOT_RESERVED1}
 _FAULT = {pm.XBOTSTATE.XBOT_ERROR, pm.XBOTSTATE.XBOT_OBSTACLE_DETECTED, pm.XBOTSTATE.XBOT_STOPPED}
 _READY_PMC = {pm.PMCSTATUS.PMC_FULLCTRL, pm.PMCSTATUS.PMC_INTELLIGENTCTRL}
+# The PMC's return codes (PMCRTN) of a refused command, as the controller's: the rest stay PMC_ERROR.
+# WRONGXBOTPOSITION on a turn: the PMC turns an xbot only on a flyway's centre (to within a millimetre:
+# probed on the simulator, 2 Dec 2026; not where four flyways meet).
+_RTN_CODES = {
+    "INVALIDPARAMS": ErrorID.OUT_OF_RANGE,
+    "WRONGXBOTPOSITION": ErrorID.ANGLE_NOT_ALLOWED,
+    "WRONGXBOTSTATE": ErrorID.XBOT_FAULT,
+    "NOMASTERSHIP": ErrorID.MASTERSHIP_LOST,
+    "NO_ROUTING_SOLUTION": ErrorID.BLOCKED,
+    "WRONG_ZONE_STATE": ErrorID.ZONE_CLOSED,
+    "NONETWORK": ErrorID.PMC_NOT_CONNECTED,
+}
 
 
 class PmcDriver(Driver):
@@ -110,8 +122,8 @@ class PmcDriver(Driver):
 
     @contextmanager
     def _pmc(self, code=ErrorID.PMC_ERROR):
-        """Serialize pmclib calls and convert exceptions to DriverError, mapping invalid parameters to
-        OUT_OF_RANGE.
+        """Serialize pmclib calls and convert exceptions to DriverError, the PMC's return code (PMCRTN) as
+        the controller's where there is one (``_RTN_CODES``).
         """
         with self._lock:
             try:
@@ -119,8 +131,8 @@ class PmcDriver(Driver):
             except DriverError:
                 raise
             except Exception as e:
-                if code == ErrorID.PMC_ERROR and "INVALIDPARAMS" in str(e):
-                    code = ErrorID.OUT_OF_RANGE
+                if code == ErrorID.PMC_ERROR:
+                    code = next((c for name, c in _RTN_CODES.items() if name in str(e)), code)
                 raise DriverError(str(e), code) from e
 
     def _next_label(self):
@@ -266,6 +278,21 @@ class PmcDriver(Driver):
             return float(xbot_cmd.rotary_motion_p2p(
                 self._next_label(), int(xid), pm.ROTATIONMODE.NO_ANGLE_WRAP, wrap_angle(float(rz) - now),
                 float(self.turn_speed), float(self.turn_accel), pm.POSITIONMODE.RELATIVE))
+
+    def status(self, xid):
+        """The PMC's full status of one xbot (``get_xbot_status``): {state, label (its last command's),
+        buffer_blocked, buffered (motions queued), x, y, rz}."""
+        with self._pmc():
+            s = xbot_cmd.get_xbot_status(int(xid))
+            pos = list(s.feedback_position_si)
+            return {"state": s.xbot_state.name, "label": s.cmd_label, "buffer_blocked": s.is_motion_buffer_blocked,
+                    "buffered": s.buffered_motion_count, "x": pos[0], "y": pos[1], "rz": pos[5]}
+
+    def pmc_status(self):
+        """The PMC's own state (``get_pmc_status``): PMC_FULLCTRL when it is running; PMC_ERRORHANDLING,
+        PMC_ERROR and the others when it is not."""
+        with self._pmc():
+            return sys_cmd.get_pmc_status().name
 
     def stop(self, xid=0):
         """Stop one xbot, or all for xid=0, and clear its queued motion commands."""
