@@ -106,9 +106,9 @@ def test_no_corner_rounded_over_a_slot_another_shuttle_stands_on():
             assert not swept & {(4, 2), (2, 2)}
 
 
-def test_stable_simple_and_committed_routes_still_reach_their_goals_without_a_collision():
+def test_stable_and_simple_routes_still_reach_their_goals_without_a_collision():
     goals = {1: (660, 660, 0), 2: (540, 300, None), 3: (900, 420, -90)}
-    for options in ({"stable_s": 0.5}, {"stable_s": 0.5, "simple": True}, {"commit_s": 3.0, "stable_s": 0.5}):
+    for options in ({"stable_s": 0.5}, {"stable_s": 0.5, "simple": True}):
         done, sim, wt = drive(goals, slow=1.3, limit=90.0, **options)
         assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values()), options
         assert sim.collisions == [], options

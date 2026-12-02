@@ -28,7 +28,6 @@ with the shuttles in a station's queue front first. A goal not reached because n
 
 import logging
 import math
-from dataclasses import replace
 
 from .planned import (INF, MARGIN_S, STATIC_S, Executor, Planner, Request, Reservations, Step, Timeline,
                       Timing)
@@ -91,11 +90,10 @@ class WindowedTable:
     """The paths for the goals a port sends (see the module's description)."""
 
     def __init__(self, graph, driver, *, timing=Timing(), margin=MARGIN_S, window_s=WINDOW_S, replan_s=REPLAN_S,
-                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False, commit_s=0.0):
+                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False):
         """``stable_s``: a shuttle keeps the route it had unless another arrives at least about that much
         sooner (0: re-routed whenever another is quicker at all); ``simple``: of routes as quick, the one
-        with fewer changes of direction; ``commit_s``: the next that many seconds of each route are kept
-        as planned at the next re-plan (the others plan round them), only the rest planned again."""
+        with fewer changes of direction."""
         if not getattr(graph, "free", False):
             raise ValueError("windowed paths need a free route layout (\"free\": true): with lanes only, a "
                              "goal off the graph (a buffer) cannot be routed to")
@@ -107,7 +105,6 @@ class WindowedTable:
         self.window_s, self.replan_s, self.blocked_s = window_s, replan_s, blocked_s
         self.planner = Planner(graph, timing, margin)
         self.planner.quantum, self.planner.simple = stable_s, simple
-        self.commit_s = commit_s
         self.events = []
         self.executor = Executor(graph, driver, timing, self._event)
         self.connected = False
@@ -204,24 +201,6 @@ class WindowedTable:
                                f"route graph")
         return place, math.degrees(r.rz), now, None
 
-    def _committed(self, xid, goal, t0):
-        """The next ``commit_s`` seconds of the shuttle's route to the same goal, after its move in flight,
-        as it was planned: its steps, moved on in time if it is late (from ``t0``, when it can start them)."""
-        track, old = self.executor.tracks.get(xid), self.timelines.get(xid)
-        if track is None or old is None or track.timeline is not old or not old.steps or old.steps[-1].to != goal:
-            return []
-        steps = old.steps
-        k = max(steps.index(s) for s in track.running) + 1 if track.running else track.k
-        found, horizon = [], t0 + self.commit_s
-        for s in steps[k:]:
-            if s.kind not in ("move", "turn", "wait") or s.t0 >= horizon:
-                break
-            found.append(s)
-        if not found:
-            return []
-        shift = max(0.0, t0 - found[0].t0)
-        return [replace(s, t0=s.t0 + shift, t1=s.t1 + shift, sent=False) for s in found]
-
     def _plan(self, now):
         g = self.graph
         readings = self.driver.read()
@@ -241,12 +220,6 @@ class WindowedTable:
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
             goal_of[xid] = goal[0]
-            committed = self._committed(xid, goal[0], t0) if self.commit_s > 0 else []
-            for s in committed:                      # kept as planned: the others plan round it
-                res.add(xid, s.cells, s.t0, s.t1)
-            if committed:
-                place, rz, t0 = committed[-1].to, committed[-1].rz, committed[-1].t1
-                firsts = firsts + committed
             req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal[0]].station, t0=t0,
                           first=firsts)
             requests.append(req)
