@@ -99,11 +99,14 @@ class WindowedTable:
     """The paths for the goals a port sends (see the module's description)."""
 
     def __init__(self, graph, driver, *, timing=Timing(), margin=MARGIN_S, window_s=WINDOW_S, replan_s=REPLAN_S,
-                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False, joint=False, joint_nodes=JOINT_NODES):
+                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False, joint=False, joint_nodes=JOINT_NODES,
+                 keep_clear=False, keep_s=0.0):
         """``stable_s``: a shuttle keeps the route it had unless another arrives at least about that much
         sooner (0: re-routed whenever another is quicker at all); ``simple``: of routes as quick, the one
         with fewer changes of direction; ``joint``: the routes found together by a conflict-based search
-        (CCBS) over the same space-time search, ``joint_nodes`` nodes at most, else in priority order."""
+        (CCBS) over the same space-time search, ``joint_nodes`` nodes at most, else in priority order;
+        ``keep_clear``: no waiting on the slots the route graph keeps clear (turn spots' and docks' flyways);
+        ``keep_s``: a move off the route a shuttle had ranks that many seconds worse (``Planner``)."""
         if not getattr(graph, "free", False):
             raise ValueError("windowed paths need a free route layout (\"free\": true): with lanes only, a "
                              "goal off the graph (a buffer) cannot be routed to")
@@ -115,6 +118,7 @@ class WindowedTable:
         self.window_s, self.replan_s, self.blocked_s = window_s, replan_s, blocked_s
         self.planner = Planner(graph, timing, margin)
         self.planner.quantum, self.planner.simple = stable_s, simple
+        self.planner.keep_clear, self.planner.keep_s = keep_clear, keep_s
         self.joint, self.joint_nodes = joint, joint_nodes
         self.joint_stats = {"joint": 0, "fallback": 0, "nodes": 0}
         self.events = []
@@ -151,14 +155,16 @@ class WindowedTable:
     def pin(self, xid, pinned=True):
         (self.pinned.add if pinned else self.pinned.discard)(xid)
 
-    def submit(self, xid, target, finished):
-        """To ``target`` (a pose on a place of the route graph); ``finished(ok, error, None)`` when there."""
+    def submit(self, xid, target, finished, heading=None):
+        """To ``target`` (a pose on a place of the route graph); ``finished(ok, error, None)`` when there.
+        ``heading`` (deg): turned so when there, where the place itself does not say (turned on the way,
+        where it is cheapest: as the next station will want it, say)."""
         place = self.graph.place_at(target.x, target.y)
         if place is None:
             return ErrorID.OUT_OF_RANGE
         if xid in self.goals:
             return ErrorID.BUSY
-        self.goals[xid] = [place, finished, None]
+        self.goals[xid] = [place, finished, None, heading]
         self._next = -INF                          # routed at the next tick
         return ErrorID.NONE
 
@@ -195,7 +201,7 @@ class WindowedTable:
             self.executor.refused = {}
             self._next = -INF                      # routed again now, turning elsewhere
         for xid in list(self.goals):
-            place, finished, unrouted = self.goals[xid]
+            place, finished, unrouted = self.goals[xid][:3]
             if self._there(xid, place):
                 del self.goals[xid]
                 self.visits.pop(xid, None)
@@ -338,7 +344,7 @@ class WindowedTable:
                 continue
             goal_of[xid] = targets.get(xid, goal[0])
             req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal_of[xid]].station, t0=t0,
-                          first=firsts)
+                          first=firsts, goal_rz=goal[3] if len(goal) > 3 and xid not in self.visits else None)
             requests.append(req)
         # the route each had to the same goal: kept where it is about as quick (``stable_s``)
         self._prefer = {}

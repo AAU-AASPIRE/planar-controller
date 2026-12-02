@@ -232,6 +232,14 @@ class RouteGraph:
         station_of_cell = {c: p.station for p in self.places.values() if p.kind in ("dock", "queue") for c in p.cells}
         self.spot_stations = {p.name: frozenset(station_of_cell[c] for c in p.cells if c in station_of_cell)
                               for p in self.places.values() if p.kind == "spot"}
+        # the slots to keep clear (``Planner.keep_clear``): lane and free slots in a flyway with a turn spot
+        # (a shuttle turning there needs the whole flyway) or a station's dock (the way in and out)
+        fs = layout.flyway_size
+        flyway = lambda c: tuple(int(v // fs) for v in layout.center(c))
+        dock_flyways = {flyway(c) for p in self.places.values() if p.kind == "dock" for c in p.cells}
+        spot_cells = {c for p in self.places.values() if p.kind == "spot" for c in p.cells}
+        self.keep_clear = frozenset(n for n, p in self.places.items() if p.kind in ("slot", "lane")
+                                    and any(c in spot_cells or flyway(c) in dock_flyways for c in p.cells))
         self.reverse = defaultdict(list)
         for edges in self.out.values():
             for e in edges:
@@ -596,6 +604,7 @@ class Request:
     end: str | None = None
     t0: float = 0.0
     first: list = field(default_factory=list)
+    goal_rz: float | None = None   # deg: turned so at its goal (where the place itself says nothing)
 
 
 @dataclass(frozen=True)
@@ -690,6 +699,12 @@ class Planner:
         self.quantum = 0.0
         self.simple = False
         self.no_turn = set()        # turn spots the table would not turn a shuttle on (found driving)
+        # keep_clear: no waiting on a slot the graph keeps clear (a turn spot's flyway, a station's way in):
+        # a shuttle goes through such a flyway without stopping, or waits before it (where it is);
+        # keep_s: each move or turn off the route it had to the same goal ranks this many seconds worse
+        # (the route kept, only re-timed, unless another is that much quicker)
+        self.keep_clear = False
+        self.keep_s = 0.0
 
     def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
@@ -922,6 +937,10 @@ class Planner:
         start = (req.start, heading(req.rz), 0, None, start_iv, when(req.start, req.t0))
         tie = itertools.count()
         quantum, simple = self.quantum, self.simple
+        keep_s = self.keep_s
+        goal_hd = heading(req.goal_rz) if req.goal_rz is not None and goal is not None and \
+            g.places[goal].rz is None else None   # (a dock turned its station's way: that way)
+        clear = g.keep_clear if self.keep_clear else frozenset()
 
         def key(f):
             return math.floor(f / quantum) if quantum and f < INF else f
@@ -938,7 +957,8 @@ class Planner:
                 continue
             place, hd, leg, direction, iv, _ = state
             self._furthest = max(self._furthest, leg)
-            if leg == n and (open_end or ((goal is None or place == goal) and iv[1] == INF)):
+            if leg == n and (open_end or ((goal is None or place == goal) and iv[1] == INF
+                                          and (goal_hd is None or hd == goal_hd))):
                 self.expanded += expanded
                 return self._timeline(req, state, parent, best, visits, open_end)
             expanded += 1
@@ -963,7 +983,7 @@ class Planner:
                     elif action[0] == "turn" and prefer and ("turn", place) not in prefer:
                         cost += 1
                     extra[nstate] = cost
-                    fn = nt + h(nstate[0], nstate[2])
+                    fn = nt + h(nstate[0], nstate[2]) + (keep_s * cost if prefer else 0.0)
                     heapq.heappush(heap, (key(fn), cost, fn, next(tie), nt, nstate))
 
             # its step at the station
@@ -986,6 +1006,8 @@ class Planner:
                         push((place, k, leg, None, iv), t1, ("turn", t, t1, hd, k))
             # moves along the graph
             limit = WAIT_LIMIT_S.get(p.kind, INF) if state != start else INF
+            if place in clear and state != start and place != goal:
+                limit = 0.0                 # kept clear: through without stopping
             for e in g.out[place]:
                 if not g.allowed(e.to, station_of(leg), req.end if leg == n else None) and                         not (own is not None and g.places[e.to].station == own):
                     continue                # (out of the station it stands in: on through its places)
