@@ -187,6 +187,13 @@ class WindowedTable:
     def tick(self, now):
         self._now = now
         self.executor.tick(now)
+        if self.executor.refused:                  # a turn the table refused: not planned there again
+            for xid, spot in self.executor.refused.items():
+                if spot not in self.planner.no_turn:
+                    log.warning("xbot %d: the table would not turn it on %s; no turns planned there", xid, spot)
+                self.planner.no_turn.add(spot)
+            self.executor.refused = {}
+            self._next = -INF                      # routed again now, turning elsewhere
         for xid in list(self.goals):
             place, finished, unrouted = self.goals[xid]
             if self._there(xid, place):

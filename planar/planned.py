@@ -42,6 +42,7 @@ from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
 from .rounded_path import RoundedPath
 from .lines import LineError, Lines, LineSpec, Lane, _points
 from .mapf import Motion
+from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
 
@@ -688,6 +689,7 @@ class Planner:
         # clearly quicker, and of the quick ones the straightest is taken.
         self.quantum = 0.0
         self.simple = False
+        self.no_turn = set()        # turn spots the table would not turn a shuttle on (found driving)
 
     def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
@@ -973,7 +975,7 @@ class Planner:
                         push((place, hd, leg + 1, None, iv), end, ("dwell", t, begin, end, leg))
                 continue  # in a dock: its step, nothing else (it cannot turn there)
             # a turn, on a turn spot
-            if p.kind == "spot":
+            if p.kind == "spot" and place not in self.no_turn:
                 going = station_of(leg) or req.end            # where it is going: its own station's places
                 blocking = g.turn_blocking if g.turn_blocking and g.spot_stations.get(place, frozenset()) - {going} else 0.0
                 for k in range(4):
@@ -1093,6 +1095,7 @@ class Track:
     faulted: str = ""          # the fault said (once)
     blend: tuple = None        # a rounded corner in flight: (its path, the steps of its first leg)
     extra: frozenset = frozenset()   # and the slots it sweeps beyond its steps' (inside the corner)
+    refused: bool = False      # its next step refused by the PMC for where it is: not sent again
 
 
 class Executor:
@@ -1111,6 +1114,7 @@ class Executor:
         self.done = set()
         self.on_event = on_event or (lambda *a: None)
         self.late = set()          # shuttles late at a station: re-plan
+        self.refused = {}          # xid: the turn spot the PMC would not turn it on (the planner avoids it)
 
     def load(self, timelines, now):
         """Take these routes (a re-plan keeps a motion in flight and a step at a station under way)."""
@@ -1268,9 +1272,17 @@ class Executor:
                 track.k += 1
                 continue
             if s.kind == "turn":
+                if track.refused:
+                    return
                 try:
                     expected = self.driver.rotate(xid, math.radians(s.rz))
                 except Exception as e:  # noqa: BLE001 (the driver's error: said, tried again)
+                    if getattr(e, "code", None) == ErrorID.ANGLE_NOT_ALLOWED:
+                        # it cannot turn here, ever: said once, the spot given to the planner to avoid
+                        track.refused = True
+                        self.refused[xid] = s.frm
+                        self.on_event(now, xid, "refused", f"no turn on {s.frm}: {e}")
+                        return
                     self.on_event(now, xid, "refused", str(e))
                     return
                 track.running = [s]

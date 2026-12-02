@@ -15,20 +15,20 @@ GRAPH = RouteGraph(layout_of(SPEC), SPEC)
 INFEED = {1: (0.06, 0.18, 0.0), 2: (0.06, 0.06, 0.0), 3: (0.18, 0.06, 0.0)}     # its dock and queue
 
 
-def slow_driver(poses, slow):
+def slow_driver(poses, slow, graph=None):
     class Slow(SimDriver):
         def move(self, xid, x, y, speed, accel):
             xb = self.xbots[xid]
             d = math.hypot(x - xb.x, y - xb.y)
             super().move(xid, x, y, speed / slow, accel / slow ** 2)
             return _travel_time(d, speed, accel)              # says the planned time, as if on time
-    return Slow(GRAPH.layout, poses, turn_speed=3.0 / slow, turn_accel=10.0 / slow ** 2)
+    return Slow((graph or GRAPH).layout, poses, turn_speed=3.0 / slow, turn_accel=10.0 / slow ** 2)
 
 
-def drive(goals, poses=INFEED, slow=1.0, limit=60.0, **options):
+def drive(goals, poses=INFEED, slow=1.0, limit=60.0, graph=None, **options):
     """Each shuttle sent to its goal (x mm, y mm, rz deg or None); {xid: (ok, when)} and the driver."""
-    sim = slow_driver(poses, slow)
-    wt = WindowedTable(GRAPH, sim, **options)
+    sim = slow_driver(poses, slow, graph)
+    wt = WindowedTable(graph or GRAPH, sim, **options)
     wt.connect(list(poses))
     done = {}
     for xid, (x, y, rz) in goals.items():
@@ -156,3 +156,30 @@ def test_a_visit_is_one_goal_the_queue_taken_in_order_and_moved_up_without_the_p
     assert [x for x, ok, _ in arrived] == [1, 2, 3] and all(ok for _, ok, _ in arrived)
     assert sim.collisions == []
     assert st.queue[0] in seen[2] and st.queue[1] in seen[3]     # waited in the queue, in order
+
+
+def _graph(name):
+    spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
+    return RouteGraph(layout_of(spec), spec)
+
+
+def test_a_turn_the_table_refuses_is_said_once_and_planned_elsewhere():
+    """The PMC turns a shuttle only on a flyway centre (not where four flyways meet): a turn it refuses is
+    not sent again; the spot is avoided and the shuttle turns elsewhere."""
+    g = _graph("sim-full-turnaware")
+    done, sim, wt = drive({1: (900, 420, -90), 2: (660, 660, 0)}, graph=g, limit=90.0)
+    assert set(done) == {1, 2} and all(ok for ok, _ in done.values())
+    assert sim.collisions == []
+    refused = [e for e in wt.events if e[2] == "refused"]
+    assert len(refused) == len(wt.planner.no_turn)               # each spot refused once
+    assert all(g.places[p].kind == "spot" for p in wt.planner.no_turn)
+
+
+def test_with_only_junctions_to_turn_on_the_goal_is_given_back_not_hung_on():
+    """Where the only turn spots are junctions a turn is impossible: the goal is given back failed (as
+    one with no route) rather than the turn sent again for ever."""
+    g = _graph("sim-full-junctions")
+    done, sim, wt = drive({1: (900, 420, -90)}, poses={1: INFEED[1]}, graph=g, limit=60.0)
+    assert done.get(1, (True,))[0] is False
+    assert wt.planner.no_turn and sim.collisions == []
+    assert len([e for e in wt.events if e[2] == "refused"]) == len(wt.planner.no_turn)
