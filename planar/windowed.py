@@ -332,7 +332,7 @@ class WindowedTable:
             if first is not None:
                 res.add(xid, first.cells, now, t0)
             goal = self.goals.get(xid)
-            if goal is None or r.state == "off":
+            if goal is None or r.state == "off" or xid in self.pinned:     # (pinned: held where it is)
                 stands[xid] = (place, rz, t0, firsts)
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
