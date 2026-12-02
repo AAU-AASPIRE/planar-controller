@@ -156,7 +156,7 @@ class RouteGraph:
         self._by_xy = {}
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
-        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers"}
+        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant"}
         if unknown:
             raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
         if "table" in spec and table_of(spec) != (layout.cols, layout.rows, frozenset(layout.holes)):

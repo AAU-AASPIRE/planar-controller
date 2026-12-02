@@ -244,7 +244,7 @@ def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
 
 def test_a_route_layout_says_its_table_and_is_refused_on_another():
     from planar.planned import layout_of, table_of
-    for name in ("lab", "sim", "sim-full"):
+    for name in ("lab", "sim", "sim-full", "sim-full-edge", "sim-full-bare"):
         spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
         RouteGraph(layout_of(spec), spec)                       # fits the table it says
     holed = json.loads((ROOT / "config" / "routes" / "sim.json").read_text(encoding="utf-8"))
