@@ -28,6 +28,7 @@ with the shuttles in a station's queue front first. A goal not reached because n
 
 import logging
 import math
+from dataclasses import replace
 
 from .planned import (INF, MARGIN_S, STATIC_S, Executor, Planner, Request, Reservations, Step, Timeline,
                       Timing)
@@ -90,7 +91,11 @@ class WindowedTable:
     """The paths for the goals a port sends (see the module's description)."""
 
     def __init__(self, graph, driver, *, timing=Timing(), margin=MARGIN_S, window_s=WINDOW_S, replan_s=REPLAN_S,
-                 blocked_s=BLOCKED_S):
+                 blocked_s=BLOCKED_S, stable_s=0.0, simple=False, commit_s=0.0):
+        """``stable_s``: a shuttle keeps the route it had unless another arrives at least about that much
+        sooner (0: re-routed whenever another is quicker at all); ``simple``: of routes as quick, the one
+        with fewer changes of direction; ``commit_s``: the next that many seconds of each route are kept
+        as planned at the next re-plan (the others plan round them), only the rest planned again."""
         if not getattr(graph, "free", False):
             raise ValueError("windowed paths need a free route layout (\"free\": true): with lanes only, a "
                              "goal off the graph (a buffer) cannot be routed to")
@@ -101,6 +106,8 @@ class WindowedTable:
         self.margin = margin
         self.window_s, self.replan_s, self.blocked_s = window_s, replan_s, blocked_s
         self.planner = Planner(graph, timing, margin)
+        self.planner.quantum, self.planner.simple = stable_s, simple
+        self.commit_s = commit_s
         self.events = []
         self.executor = Executor(graph, driver, timing, self._event)
         self.connected = False
@@ -197,6 +204,24 @@ class WindowedTable:
                                f"route graph")
         return place, math.degrees(r.rz), now, None
 
+    def _committed(self, xid, goal, t0):
+        """The next ``commit_s`` seconds of the shuttle's route to the same goal, after its move in flight,
+        as it was planned: its steps, moved on in time if it is late (from ``t0``, when it can start them)."""
+        track, old = self.executor.tracks.get(xid), self.timelines.get(xid)
+        if track is None or old is None or track.timeline is not old or not old.steps or old.steps[-1].to != goal:
+            return []
+        steps = old.steps
+        k = max(steps.index(s) for s in track.running) + 1 if track.running else track.k
+        found, horizon = [], t0 + self.commit_s
+        for s in steps[k:]:
+            if s.kind not in ("move", "turn", "wait") or s.t0 >= horizon:
+                break
+            found.append(s)
+        if not found:
+            return []
+        shift = max(0.0, t0 - found[0].t0)
+        return [replace(s, t0=s.t0 + shift, t1=s.t1 + shift, sent=False) for s in found]
+
     def _plan(self, now):
         g = self.graph
         readings = self.driver.read()
@@ -207,17 +232,31 @@ class WindowedTable:
             if r is None:
                 continue
             place, rz, t0, first = self._start(xid, r, now)
+            firsts = [first] if first is not None else []
             if first is not None:
                 res.add(xid, first.cells, now, t0)
             goal = self.goals.get(xid)
             if goal is None or r.state == "off":
-                stands[xid] = (place, rz, t0, first)
+                stands[xid] = (place, rz, t0, firsts)
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
             goal_of[xid] = goal[0]
+            committed = self._committed(xid, goal[0], t0) if self.commit_s > 0 else []
+            for s in committed:                      # kept as planned: the others plan round it
+                res.add(xid, s.cells, s.t0, s.t1)
+            if committed:
+                place, rz, t0 = committed[-1].to, committed[-1].rz, committed[-1].t1
+                firsts = firsts + committed
             req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal[0]].station, t0=t0,
-                          first=[first] if first is not None else [])
+                          first=firsts)
             requests.append(req)
+        # the route each had to the same goal: kept where it is about as quick (``stable_s``)
+        self._prefer = {}
+        for xid, goal in goal_of.items():
+            old = self.timelines.get(xid)
+            if old is not None and old.steps and old.steps[-1].to == goal:
+                self._prefer[xid] = frozenset((s.frm, s.to) if s.kind == "move" else ("turn", s.frm)
+                                              for s in old.steps if s.kind in ("move", "turn"))
         order = self.planner._queue_first(sorted(requests, key=lambda q: (q.priority, q.xid)))
         best = None
         for _ in range(max(1, len(order))):
@@ -230,11 +269,10 @@ class WindowedTable:
         out, failed = best
         timelines = dict(out)
         for q in failed:
-            stands[q.xid] = (q.start, q.rz, q.t0, q.first[0] if q.first else None)
-        for xid, (place, rz, t0, first) in stands.items():
+            stands[q.xid] = (q.start, q.rz, q.t0, list(q.first))
+        for xid, (place, rz, t0, firsts) in stands.items():
             cells = g.places[place].cells
-            timelines[xid] = Timeline(xid, INF, ([first] if first else []) + [Step("stay", place, place, t0, INF, rz,
-                                                                                 cells)])
+            timelines[xid] = Timeline(xid, INF, list(firsts) + [Step("stay", place, place, t0, INF, rz, cells)])
         for xid, goal in self.goals.items():
             if xid in out:
                 goal[2] = None
@@ -252,7 +290,7 @@ class WindowedTable:
         out, failed = {}, []
         for q in order:
             res.drop_static(q.xid)
-            tl = self.planner._route(q, res, goal_of[q.xid])
+            tl = self.planner._route(q, res, goal_of[q.xid], prefer=getattr(self, "_prefer", {}).get(q.xid, frozenset()))
             if tl is None:
                 failed.append(q)
                 res.add(q.xid, self.graph.places[q.start].cells, q.t0, INF, static=True)

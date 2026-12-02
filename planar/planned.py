@@ -682,6 +682,12 @@ class Planner:
         self.margin = margin
         self.node_limit = node_limit
         self.expanded = 0
+        # Ties between routes about as quick (arrival times in the same ``quantum`` of seconds; 0: exactly
+        # as quick) go to the one that keeps more of the route it had (``prefer``: its moves and turns) and,
+        # with ``simple``, to the one with fewer changes of direction: a route is kept unless another is
+        # clearly quicker, and of the quick ones the straightest is taken.
+        self.quantum = 0.0
+        self.simple = False
 
     def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
@@ -871,7 +877,7 @@ class Planner:
                 break                       # it did not get through its stations: another end will not help
         return None
 
-    def _route(self, req, res, goal, open_end=False):
+    def _route(self, req, res, goal, open_end=False, prefer=frozenset()):
         g, timing = self.graph, self.timing
         visits = list(req.visits)
         n = len(visits)
@@ -913,12 +919,19 @@ class Planner:
 
         start = (req.start, heading(req.rz), 0, None, start_iv, when(req.start, req.t0))
         tie = itertools.count()
-        heap = [(h(req.start, 0), next(tie), req.t0, start)]
+        quantum, simple = self.quantum, self.simple
+
+        def key(f):
+            return math.floor(f / quantum) if quantum and f < INF else f
+
+        f0 = h(req.start, 0)
+        heap = [(key(f0), 0, f0, next(tie), req.t0, start)]
         best = {start: req.t0}
         parent = {start: None}
+        extra = {start: 0}                  # moves off the route it had, changes of direction (``simple``)
         expanded = 0
         while heap:
-            f, _, t, state = heapq.heappop(heap)
+            _, _, f, _, t, state = heapq.heappop(heap)
             if t > best.get(state, INF) or f == INF:
                 continue
             place, hd, leg, direction, iv, _ = state
@@ -938,7 +951,18 @@ class Planner:
                 if nt < best.get(nstate, INF):
                     best[nstate] = nt
                     parent[nstate] = (state, action)
-                    heapq.heappush(heap, (nt + h(nstate[0], nstate[2]), next(tie), nt, nstate))
+                    cost = extra[state]
+                    if action[0] == "move":
+                        e = action[4]
+                        if prefer and (e.frm, e.to) not in prefer:
+                            cost += 1               # off the route it had
+                        if simple and direction is not None and e.direction != direction:
+                            cost += 1               # a change of direction
+                    elif action[0] == "turn" and prefer and ("turn", place) not in prefer:
+                        cost += 1
+                    extra[nstate] = cost
+                    fn = nt + h(nstate[0], nstate[2])
+                    heapq.heappush(heap, (key(fn), cost, fn, next(tie), nt, nstate))
 
             # its step at the station
             if leg < n and place == docks[leg]:
