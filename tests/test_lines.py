@@ -232,8 +232,10 @@ def _spy_turns(h):
 
 
 def test_an_xbot_turns_where_four_flyways_meet():
-    """Verify an xbot can rotate at a four-flyway junction."""
+    """Verify an xbot can rotate at a four-flyway junction, on a table that turns there (the PMC simulator
+    refuses it, WRONGXBOTPOSITION: probed 2 Dec 2026; the simulated table refuses it by default)."""
     h = Harness({1: (1, 1)}, layout={**LOOP, "turnSpots": [[720, 480]]})
+    h.sim.junction_turns = True
     turns = _spy_turns(h)
     assert h.go(1, (2, 5), rz_deg=90)
     assert turns == [(1, (720, 480))]

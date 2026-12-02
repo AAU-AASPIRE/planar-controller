@@ -232,8 +232,9 @@ class Layout:
         return None
 
     # --- spots: the points an xbot turns on, (x, y) --------------------------------------------
-    # The PMC turns an xbot on a flyway centre, and where four flyways meet. A turn sweeps the
-    # square one flyway wide around the spot.
+    # A turn sweeps the square one flyway wide around the spot. The PMC turns an xbot only on a flyway
+    # centre: where four flyways meet it refuses (WRONGXBOTPOSITION; probed on the PMC simulator, 2 Dec
+    # 2026), so a junction is a spot only where a driver says it can turn there.
 
     @cached_property
     def junctions(self):

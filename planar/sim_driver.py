@@ -74,9 +74,11 @@ class SimDriver(Driver):
         xb.motion = ('blend', path.start, path, self.now, total, path.length, speed*f, accel*f)
         return expected
 
-    def __init__(self, layout, xbots, turn_speed=3.0, turn_accel=10.0):
-        """Build a simulated table with initial poses and empty command, collision and zone logs."""
+    def __init__(self, layout, xbots, turn_speed=3.0, turn_accel=10.0, junction_turns=False):
+        """Build a simulated table with initial poses and empty command, collision and zone logs.
+        ``junction_turns``: turns where four flyways meet allowed too (the PMC refuses them: off by default)."""
         self.layout = layout
+        self.junction_turns = junction_turns
         self.xbots = {xid: SimXbot(*pose) for xid, pose in xbots.items()}
         self.turn_speed, self.turn_accel = turn_speed, turn_accel
         self.now = 0.0
@@ -150,8 +152,9 @@ class SimDriver(Driver):
     def rotate(self, xid, rz):
         """Start a shortest-path rotation at a legal rotation spot; return its duration."""
         xb = self._ready(xid)
-        if self.layout.spot_at(xb.x, xb.y) is None:
-            raise DriverError(f"xbot {xid}: WRONGXBOTPOSITION")
+        at = self.layout.spot_at(xb.x, xb.y) if self.junction_turns else self.layout.flyway_at(xb.x, xb.y)
+        if at is None:
+            raise DriverError(f"xbot {xid}: WRONGXBOTPOSITION", ErrorID.ANGLE_NOT_ALLOWED)
         turn = wrap_angle(rz - xb.rz)  # the shortest way, as PmcDriver turns
         distance = abs(turn)
         total = _travel_time(distance, self.turn_speed, self.turn_accel)
