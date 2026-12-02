@@ -1,0 +1,195 @@
+{
+  "comment": "A variant of sim-full: a shuttle may turn on any flyway's centre or where four flyways meet, but a turn whose square holds another station's dock or queue is planned 2 s longer, so the planner turns there only where it clearly pays.",
+  "table": {
+    "cols": 4,
+    "rows": 3,
+    "holes": []
+  },
+  "free": true,
+  "lanes": [
+    {
+      "name": "ring",
+      "points": [
+        [
+          180,
+          180
+        ],
+        [
+          180,
+          540
+        ],
+        [
+          780,
+          540
+        ],
+        [
+          780,
+          180
+        ],
+        [
+          180,
+          180
+        ]
+      ],
+      "oneWay": true
+    }
+  ],
+  "buffers": [
+    [
+      300,
+      300
+    ],
+    [
+      420,
+      300
+    ],
+    [
+      540,
+      300
+    ],
+    [
+      660,
+      300
+    ],
+    [
+      300,
+      420
+    ],
+    [
+      420,
+      420
+    ],
+    [
+      540,
+      420
+    ],
+    [
+      660,
+      420
+    ]
+  ],
+  "stations": {
+    "Infeed": {
+      "dock": [
+        60,
+        180,
+        null
+      ],
+      "queue": [
+        [
+          60,
+          60
+        ],
+        [
+          180,
+          60
+        ],
+        [
+          300,
+          60
+        ],
+        [
+          420,
+          60
+        ],
+        [
+          540,
+          60
+        ],
+        [
+          660,
+          60
+        ]
+      ]
+    },
+    "Filling": {
+      "dock": [
+        60,
+        420,
+        90
+      ],
+      "queue": [
+        [
+          60,
+          300
+        ]
+      ]
+    },
+    "Filling2": {
+      "dock": [
+        60,
+        660,
+        90
+      ],
+      "queue": [
+        [
+          60,
+          540
+        ]
+      ]
+    },
+    "Stoppering": {
+      "dock": [
+        420,
+        660,
+        0
+      ],
+      "queue": [
+        [
+          300,
+          660
+        ]
+      ]
+    },
+    "Capping": {
+      "dock": [
+        660,
+        660,
+        0
+      ],
+      "queue": [
+        [
+          540,
+          660
+        ]
+      ]
+    },
+    "Inspection": {
+      "dock": [
+        900,
+        420,
+        -90
+      ],
+      "queue": [
+        [
+          900,
+          540
+        ],
+        [
+          900,
+          660
+        ]
+      ]
+    },
+    "Outfeed": {
+      "dock": [
+        900,
+        60,
+        null
+      ],
+      "queue": [
+        [
+          900,
+          180
+        ],
+        [
+          900,
+          300
+        ]
+      ]
+    }
+  },
+  "turnSpots": "all+junctions",
+  "turnBlocking": 2.0,
+  "variant": "turns anywhere, blocking a station costs 2 s"
+}

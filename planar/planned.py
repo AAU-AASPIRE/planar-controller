@@ -156,7 +156,11 @@ class RouteGraph:
         self._by_xy = {}
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
-        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant"}
+        unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant",
+                               "turnBlocking"}
+        # a turn whose square holds another station's dock or queue is planned this much longer (s): the
+        # planner turns there only where it clearly pays (that station is blocked meanwhile)
+        self.turn_blocking = float(spec.get("turnBlocking", 0.0))
         if unknown:
             raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
         if "table" in spec and table_of(spec) != (layout.cols, layout.rows, frozenset(layout.holes)):
@@ -201,10 +205,19 @@ class RouteGraph:
         if self.free:
             self._free_links()
             spots = spec.get("turnSpots", "all")
-            if spots == "all":                     # free: every flyway's centre (as the coordinator turns)
-                for fw in sorted(layout.flyways):
-                    if self._spot_cells_free(fw):
-                        self._spot(*layout.flyway_center(fw))
+            # free: "all" every flyway's centre (as the coordinator turns), "junctions" every point where four
+            # flyways meet, "all+junctions" both, or a list of such points (mm)
+            if isinstance(spots, str):
+                if spots not in ("all", "junctions", "all+junctions"):
+                    raise LineError(f"turnSpots: all, junctions, all+junctions or a list of points, not {spots!r}")
+                if spots in ("all", "all+junctions"):
+                    for fw in sorted(layout.flyways):
+                        if self._spot_cells_free(fw):
+                            self._spot(*layout.flyway_center(fw))
+                if spots in ("junctions", "all+junctions"):
+                    for jx, jy in layout.junctions:
+                        if self._spot_cells_free_at((jx, jy)):
+                            self._spot(jx, jy)
             else:
                 for x, y in _points(spots, "turnSpots", 0):
                     self._spot(x, y)
@@ -214,6 +227,10 @@ class RouteGraph:
             if name is None or self.places[name].kind != "slot":
                 raise LineError(f"buffers: {self._mm(x, y)} is not a free slot")
             self.buffers.append(name)
+        # each turn spot: the stations whose dock or queue its square holds
+        station_of_cell = {c: p.station for p in self.places.values() if p.kind in ("dock", "queue") for c in p.cells}
+        self.spot_stations = {p.name: frozenset(station_of_cell[c] for c in p.cells if c in station_of_cell)
+                              for p in self.places.values() if p.kind == "spot"}
         self.reverse = defaultdict(list)
         for edges in self.out.values():
             for e in edges:
@@ -259,11 +276,12 @@ class RouteGraph:
 
     def _spot(self, x, y):
         lay = self.layout
-        flyway = lay.flyway_at(x, y)
-        if flyway is None:
-            raise LineError(f"turnSpots: {self._mm(x, y)} is not a flyway's centre (the only places a shuttle turns)")
-        cx, cy = lay.flyway_center(flyway)
-        cells = lay.flyway_cells(flyway)
+        spot = lay.spot_at(x, y)                   # a flyway's centre, or (free mode) where four flyways meet
+        if spot is None or (not self.free and lay.flyway_at(x, y) is None):
+            raise LineError(f"turnSpots: {self._mm(x, y)} is not a flyway's centre"
+                            f"{' or where four flyways meet' if self.free else ''} (the only places a shuttle turns)")
+        cx, cy = spot
+        cells = lay.spot_cells(spot)               # the square one flyway wide around it: a turn sweeps it
         name = f"T:{round(cx * 1000)},{round(cy * 1000)}"
         self._add(Place(name, "spot", cx, cy, cells))
         near = set()
@@ -348,6 +366,11 @@ class RouteGraph:
             self._link(self._resolve(x, y, f"stations.{name}: entry"), chain[0])
         for x, y in exits:
             self._link(station.dock, self._resolve(x, y, f"stations.{name}: exit"))
+
+    def _spot_cells_free_at(self, spot):
+        """Free mode: has the square round this spot a slot to turn from (a free one, a lane's or a dock's)?"""
+        return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock")
+                   for c in self.layout.spot_cells(spot))
 
     def _spot_cells_free(self, flyway):
         """Free mode: has this flyway a slot to turn from (a free one, a lane's or a dock's)?"""
@@ -927,10 +950,12 @@ class Planner:
                 continue  # in a dock: its step, nothing else (it cannot turn there)
             # a turn, on a turn spot
             if p.kind == "spot":
+                going = station_of(leg) or req.end            # where it is going: its own station's places
+                blocking = g.turn_blocking if g.turn_blocking and g.spot_stations.get(place, frozenset()) - {going} else 0.0
                 for k in range(4):
                     if k == hd:
                         continue
-                    t1 = t + timing.turn(wrap_angle(math.radians(HEADINGS[k] - HEADINGS[hd])))
+                    t1 = t + timing.turn(wrap_angle(math.radians(HEADINGS[k] - HEADINGS[hd]))) + blocking
                     if t1 <= iv[1]:
                         push((place, k, leg, None, iv), t1, ("turn", t, t1, hd, k))
             # moves along the graph

@@ -244,8 +244,9 @@ def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
 
 def test_a_route_layout_says_its_table_and_is_refused_on_another():
     from planar.planned import layout_of, table_of
-    for name in ("lab", "sim", "sim-full", "sim-full-edge", "sim-full-bare", "sim-full-edge-midturn",
-                 "sim-full-edge-strict", "sim-full-edge-noturn"):
+    variants = sorted(p.stem for p in (ROOT / "config" / "routes").glob("*.json"))
+    assert len(variants) >= 13
+    for name in variants:
         spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
         RouteGraph(layout_of(spec), spec)                       # fits the table it says
     holed = json.loads((ROOT / "config" / "routes" / "sim.json").read_text(encoding="utf-8"))
@@ -295,3 +296,16 @@ def test_a_strict_lane_is_one_way_without_exception():
         spec = json.loads((ROOT / "config" / "routes" / f"{name}.json").read_text(encoding="utf-8"))
         g = RouteGraph(layout_of(spec), spec)
         assert any(e.against for edges in g.out.values() for e in edges) is against, name
+
+
+def test_turns_where_four_flyways_meet_and_a_turn_that_blocks_a_station_costs_more():
+    from planar.planned import layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full-turnaware.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    spots = {p.name for p in g.places.values() if p.kind == "spot"}
+    assert {"T:240,480", "T:720,240"} <= spots and "T:120,360" in spots       # junctions and flyway centres
+    assert g.spot_stations["T:240,480"] == frozenset()                        # a junction's square: no station's
+    assert g.spot_stations["T:120,360"] == {"Filling"}                        # Filling's flyway: its dock, queue
+    assert g.turn_blocking == 2.0
+    with pytest.raises(LineError, match="flyway's centre or where four flyways meet"):
+        RouteGraph(layout_of(spec), {**spec, "turnSpots": [[300, 300]]})

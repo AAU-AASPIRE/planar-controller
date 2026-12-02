@@ -1,0 +1,194 @@
+{
+  "comment": "A variant of sim-full: Inspection moved to the top edge (the top right corner's flyway, facing up like Stoppering and Capping), so the stations face two ways only (the fillers left, the top stations up): a vial turns twice, not three times. The right edge holds only the Outfeed's queue. A shuttle turns only where four flyways meet.",
+  "table": {
+    "cols": 4,
+    "rows": 3,
+    "holes": []
+  },
+  "free": true,
+  "lanes": [
+    {
+      "name": "ring",
+      "points": [
+        [
+          180,
+          180
+        ],
+        [
+          180,
+          540
+        ],
+        [
+          780,
+          540
+        ],
+        [
+          780,
+          180
+        ],
+        [
+          180,
+          180
+        ]
+      ],
+      "oneWay": true
+    }
+  ],
+  "buffers": [
+    [
+      300,
+      300
+    ],
+    [
+      420,
+      300
+    ],
+    [
+      540,
+      300
+    ],
+    [
+      660,
+      300
+    ],
+    [
+      300,
+      420
+    ],
+    [
+      420,
+      420
+    ],
+    [
+      540,
+      420
+    ],
+    [
+      660,
+      420
+    ]
+  ],
+  "stations": {
+    "Infeed": {
+      "dock": [
+        60,
+        180,
+        null
+      ],
+      "queue": [
+        [
+          60,
+          60
+        ],
+        [
+          180,
+          60
+        ],
+        [
+          300,
+          60
+        ],
+        [
+          420,
+          60
+        ],
+        [
+          540,
+          60
+        ],
+        [
+          660,
+          60
+        ]
+      ]
+    },
+    "Filling": {
+      "dock": [
+        60,
+        420,
+        90
+      ],
+      "queue": [
+        [
+          60,
+          300
+        ]
+      ]
+    },
+    "Filling2": {
+      "dock": [
+        60,
+        660,
+        90
+      ],
+      "queue": [
+        [
+          60,
+          540
+        ]
+      ]
+    },
+    "Stoppering": {
+      "dock": [
+        420,
+        660,
+        0
+      ],
+      "queue": [
+        [
+          300,
+          660
+        ]
+      ]
+    },
+    "Capping": {
+      "dock": [
+        660,
+        660,
+        0
+      ],
+      "queue": [
+        [
+          540,
+          660
+        ]
+      ]
+    },
+    "Inspection": {
+      "dock": [
+        900,
+        660,
+        0
+      ],
+      "queue": [
+        [
+          780,
+          660
+        ]
+      ]
+    },
+    "Outfeed": {
+      "dock": [
+        900,
+        60,
+        null
+      ],
+      "queue": [
+        [
+          900,
+          180
+        ],
+        [
+          900,
+          300
+        ],
+        [
+          900,
+          420
+        ]
+      ]
+    }
+  },
+  "variant": "two edges, turns where four flyways meet",
+  "turnSpots": "junctions"
+}
