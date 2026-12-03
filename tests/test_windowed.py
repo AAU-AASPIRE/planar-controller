@@ -185,6 +185,21 @@ def test_with_only_junctions_to_turn_on_the_goal_is_given_back_not_hung_on():
     assert len([e for e in wt.events if e[2] == "refused"]) == len(wt.planner.no_turn)
 
 
+def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_only():
+    """The modules' docks as on the real modules (sim-full-centred): centred on their flyway at the edge,
+    right in front of its centre, so a shuttle turns on the centre and moves straight in and out."""
+    g = _graph("sim-full-centred")
+    for name in ("Filling", "Filling2", "Stoppering", "Capping", "Inspection"):
+        dock = g.places[g.stations[name].dock]
+        spot = [e.to for e in g.out[dock.name]]
+        assert len(spot) == 1 and g.places[spot[0]].kind == "spot"
+        s = g.places[spot[0]]
+        assert math.isclose(s.x, dock.x) or math.isclose(s.y, dock.y)          # straight in front of it
+        assert math.isclose(math.dist((s.x, s.y), (dock.x, dock.y)), 0.06)
+    done, sim, wt = drive({1: (60, 360, 90)}, poses={1: INFEED[1]}, graph=g, limit=60.0)
+    assert done[1][0] and sim.collisions == []
+
+
 def test_with_the_stations_after_its_goal_it_arrives_turned_as_the_way_on_is_quickest():
     """The Infeed's dock says nothing of how to stand turned; with Filling next (a station taking it turned
     90, entered through its queue already turned so), it is turned on the way, not after."""
