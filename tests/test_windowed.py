@@ -260,3 +260,26 @@ def test_with_the_stations_after_its_goal_it_arrives_turned_as_the_way_on_is_qui
         assert done == {1: True} and sim.collisions == []
         turned[then] = round(math.degrees(sim.read()[1].rz))
     assert turned == {(): -90, ("Filling",): 90}
+
+
+def test_of_the_visitors_standing_in_a_station_s_queue_the_front_one_gets_the_dock_whatever_the_priority():
+    """sim-full-corner, the Infeed's queue straight along the bottom edge: seen live, a shuttle further back
+    with the higher priority was given the free dock and had to pass the front one, out and round (blocked
+    meanwhile, the dock stood free). The front one goes in first; the one behind moves up and stays in line."""
+    g = _graph("sim-full-corner")
+    q = [g.places[p] for p in g.stations["Infeed"].queue]
+    sim = slow_driver({1: (q[0].x, q[0].y, math.pi / 2), 2: (q[1].x, q[1].y, math.pi / 2)}, 1.0, g)
+    wt = WindowedTable(g, sim)
+    wt.connect([1, 2])
+    wt.priority = lambda x: -x                                 # 2, behind, first by priority
+    chain = [g.stations["Infeed"].dock, *g.stations["Infeed"].queue]
+    arrived = []
+    for x in (1, 2):
+        assert wt.visit(x, chain, lambda ok, error, _, x=x: arrived.append((x, ok))) == 0
+    t = 0.0
+    while len(arrived) < 1 and t < 30.0:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    assert arrived == [(1, True)]
+    assert all(abs(c[4] - q[0].y) < 1e-6 for c in sim.commands if c[1] == 2 and c[2] == "move")   # in line

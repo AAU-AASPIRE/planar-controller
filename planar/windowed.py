@@ -256,7 +256,8 @@ class WindowedTable:
         return place, math.degrees(r.rz), now, None
 
     def _targets(self, starts):
-        """Each visiting shuttle's place for now: of a station's visitors the first (``priority``) to the
+        """Each visiting shuttle's place for now: of a station's visitors the first (``priority``; of the ones
+        standing in its queue only the front one) to the
         dock when it is free; the others, the ones in the queue front first, up the queue (not to the dock)
         as far as the places ahead are free, never past another, else where they are in it. A place once
         given is kept (the one sent to the dock keeps it; the ones sent into the queue come before the ones
@@ -285,7 +286,12 @@ class WindowedTable:
         for chain, xs in by_chain.items():
             rank_of = {p: i for i, p in enumerate(chain)}
             holder = [x for x in xs if prev.get(x) == chain[0]]     # sent to the dock: it keeps it
-            first = holder[0] if holder else min(xs, key=lambda x: (self.priority(x), x))
+            # the queue in its order: of the ones standing in it only the front one may have the dock (any
+            # other would have to pass it, out and round); one coming from elsewhere, by priority
+            lined = [x for x in xs if rank_of.get(starts[x], 0) > 0]
+            front = min(lined, key=lambda x: (rank_of[starts[x]], x)) if lined else None
+            fair = [x for x in xs if rank_of.get(starts[x], 0) == 0 or x == front]
+            first = holder[0] if holder else min(fair, key=lambda x: (self.priority(x), x))
             if free(chain[0]):
                 out[first] = chain[0]
                 taken |= g.places[chain[0]].cells
