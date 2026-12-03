@@ -947,8 +947,43 @@ class Planner:
                 break                       # it did not get through its stations: another end will not help
         return None
 
+    def _shut_off(self, req, res, goal):
+        """Is the goal out of reach for good: every way there across a slot another holds from now on for
+        ever (a shuttle standing)? Then no search: it would expand its whole limit to find nothing (each such
+        search some tenths of a second, which a live tick waits on)."""
+        closed = {c for c, held in res.by_cell.items()
+                  if any(x != req.xid and b == INF and a <= req.t0 + 1e-9 for a, b, x, _ in held)}
+        if not closed:
+            return False
+        g = self.graph
+        first = (req.start, heading(req.rz))
+        seen, todo = {first}, [first]
+        while todo:                         # (place, heading): turned only on a turn spot, as the search
+            place, hd = todo.pop()
+            if place == goal:
+                return False
+            p = g.places[place]
+            nxt = []
+            if p.kind == "spot" and place not in self.no_turn:
+                nxt += [(place, k) for k in range(4) if k != hd]
+            for e in g.out[place]:
+                q = g.places[e.to]
+                if e.cells & closed:
+                    continue
+                if q.kind in ("queue", "dock") and q.station != p.station and                         g.stations[q.station].rz is not None and hd != heading(g.stations[q.station].rz):
+                    continue                # into a queue already turned to its station
+                nxt.append((e.to, hd))
+            for s in nxt:
+                if s not in seen:
+                    seen.add(s)
+                    todo.append(s)
+        return True
+
     def _route(self, req, res, goal, open_end=False, prefer=frozenset()):
         g, timing = self.graph, self.timing
+        if goal is not None and not open_end and goal != req.start and self._shut_off(req, res, goal):
+            self._furthest = 0
+            return None
         visits = list(req.visits)
         n = len(visits)
         docks = [g.stations[v.station].dock for v in visits]

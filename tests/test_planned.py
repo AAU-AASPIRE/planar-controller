@@ -309,3 +309,26 @@ def test_turns_where_four_flyways_meet_and_a_turn_that_blocks_a_station_costs_mo
     assert g.turn_blocking == 2.0
     with pytest.raises(LineError, match="flyway's centre or where four flyways meet"):
         RouteGraph(layout_of(spec), {**spec, "turnSpots": [[300, 300]]})
+
+
+def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_without_a_search():
+    """sim-full-centred-straight: Filling's dock is reached from its flyway's centre or along the edge from the
+    Infeed's or Filling2's dock; with shuttles standing on all three ways it is out of reach for good, which is
+    seen without expanding a state (a search would expand its whole limit); with the centre's way open it is
+    found."""
+    from planar.planned import INF, Reservations, layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full-centred-straight.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    planner = Planner(g)
+    req = Request(9, 0, g.place_at(0.3, 0.3), 90.0, [], end="Filling")
+    for open_way in (None, "2,3"):
+        res = Reservations()
+        for k, place in enumerate(("2,3", "D:Infeed", "D:Filling2")):     # (2,3): on the centre's flyway
+            if place != open_way:
+                res.add(k + 1, g.places[place if place != "2,3" else g.place_at(0.18, 0.42)].cells, 0.0, INF,
+                        static=True)
+        before = planner.expanded
+        tl = planner._route(req, res, "D:Filling")
+        assert (tl is None) == (open_way is None)
+        if open_way is None:
+            assert planner.expanded == before
