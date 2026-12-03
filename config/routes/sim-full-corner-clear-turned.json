@@ -1,0 +1,22 @@
+{
+  "comment": "sim-full-corner-clear with the Infeed and the Outfeed turned (the user, 3 Dec): a shuttle faces the left edge on the Infeed's dock (90, as at the fillers: no turn between them) and the right edge on the Outfeed's (-90, as at Inspection), so it turns on the way home, before the Infeed's queue (no turning in a queue).",
+  "variant": "docks centred, straight moves, the Infeed in the corner, the middle empty, the Infeed and Outfeed turned",
+  "table": {"cols": 4, "rows": 3, "holes": []},
+  "free": true,
+  "straight": true,
+  "turnSpots": [[120, 120], [360, 120], [600, 120], [840, 120], [120, 360], [840, 360],
+                [120, 600], [360, 600], [600, 600], [840, 600]],
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
+  ],
+  "unused": [[1, 1], [2, 1]],
+  "stations": {
+    "Infeed":     {"dock": [60, 60, 90],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
+    "Filling":    {"dock": [60, 360, 90],    "queue": []},
+    "Filling2":   {"dock": [60, 600, 90],    "queue": []},
+    "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
+    "Capping":    {"dock": [600, 660, 0],    "queue": []},
+    "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
+    "Outfeed":    {"dock": [900, 60, -90],  "queue": [[900, 180]]}
+  }
+}
