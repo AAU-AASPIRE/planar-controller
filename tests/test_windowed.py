@@ -283,3 +283,26 @@ def test_of_the_visitors_standing_in_a_station_s_queue_the_front_one_gets_the_do
         wt.tick(t)
     assert arrived == [(1, True)]
     assert all(abs(c[4] - q[0].y) < 1e-6 for c in sim.commands if c[1] == 2 and c[2] == "move")   # in line
+
+
+def test_a_visitor_given_the_dock_with_no_route_gives_it_up_to_another_visitor():
+    """sim-full-corner, seen live: 1 on the Infeed's dock was given Filling2's dock (by priority), its only
+    way past Filling's dock (taken) through the slot where 2, also bound for Filling2, waited its turn:
+    neither moved until 1's goal was given back blocked (15 s). Now 2 gets the dock and goes."""
+    g = _graph("sim-full-corner")
+    st, h = g.stations, math.pi / 2
+    pos = {1: g.places[st["Infeed"].dock], 3: g.places[st["Filling"].dock]}
+    sim = slow_driver({1: (pos[1].x, pos[1].y, h), 2: (0.18, 0.18, h), 3: (pos[3].x, pos[3].y, h)}, 1.0, g)
+    wt = WindowedTable(g, sim)
+    wt.connect([1, 2, 3])
+    wt.priority = lambda x: x                                  # 1 first
+    arrived = []
+    for x in (1, 2):
+        assert wt.visit(x, [st["Filling2"].dock], lambda ok, error, _, x=x: arrived.append((x, ok))) == 0
+    t = 0.0
+    while not arrived and t < 20.0:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    assert arrived == [(2, True)] and t < 8.0
+    assert sim.collisions == [] and not any(e[2] == "blocked" for e in wt.events)

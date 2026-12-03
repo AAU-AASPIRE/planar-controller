@@ -29,7 +29,8 @@ A station visit can also be one goal (``visit``): the station's dock by way of i
 queue the shuttle stops on the way is then decided here at each re-plan (``_targets``, the rules a port
 follows: the first of the station's visitors to the dock when it is free, the others up the queue as far as
 the places ahead are free, never past another), so a shuttle moving up the queue is routed on as soon as
-the place ahead frees, without stopping where it was going first.
+the place ahead frees, without stopping where it was going first. The one given the dock that has had no
+route for ``PASS_S`` gives it up to another of the station's visitors (the one waiting may stand in its way).
 """
 
 import heapq
@@ -47,6 +48,7 @@ WINDOW_S = 5.0             # the others' routes are kept clear of this far ahead
 REPLAN_S = 1.0             # and every shuttle routed again this often (while any has a goal)
 JOINT_NODES = 60           # a joint (conflict-based) search gives up after this many nodes
 BLOCKED_S = 15.0           # a goal with no route this long: given back failed
+PASS_S = 2.0               # a visitor given its station's dock with no route this long: another gets it
 
 
 class WindowedReservations(Reservations):
@@ -260,8 +262,9 @@ class WindowedTable:
         standing in its queue only the front one) to the
         dock when it is free; the others, the ones in the queue front first, up the queue (not to the dock)
         as far as the places ahead are free, never past another, else where they are in it. A place once
-        given is kept (the one sent to the dock keeps it; the ones sent into the queue come before the ones
-        newly come). One not in the queue with no place free there stands where it is, or, on another
+        given is kept (the one sent to the dock keeps it unless it has had no route for ``PASS_S`` and
+        another visitor can have it; the ones sent into the queue come before the ones newly come). One
+        not in the queue with no place free there stands where it is, or, on another
         station's dock that another is to go to, waits aside (the free place of ``aside`` nearest its own
         station's dock). Taken: where shuttles with no goal stand, where the others are going, and a dock a
         visitor of another station stands on."""
@@ -285,12 +288,18 @@ class WindowedTable:
                 by_chain.setdefault(self.visits[xid][0], []).append(xid)
         for chain, xs in by_chain.items():
             rank_of = {p: i for i, p in enumerate(chain)}
-            holder = [x for x in xs if prev.get(x) == chain[0]]     # sent to the dock: it keeps it
+            # with no route a while (another visitor waiting for the dock may stand in its only way), it
+            # gives the dock up while there is another to take it
+            stuck = {x for x in xs if self.goals[x][2] is not None and self._now - self.goals[x][2] >= PASS_S}
+            if len(stuck) == len(xs):
+                stuck = set()
+            holder = [x for x in xs if prev.get(x) == chain[0] and x not in stuck]   # sent to the dock: it keeps it
             # the queue in its order: of the ones standing in it only the front one may have the dock (any
             # other would have to pass it, out and round); one coming from elsewhere, by priority
             lined = [x for x in xs if rank_of.get(starts[x], 0) > 0]
             front = min(lined, key=lambda x: (rank_of[starts[x]], x)) if lined else None
             fair = [x for x in xs if rank_of.get(starts[x], 0) == 0 or x == front]
+            fair = [x for x in fair if x not in stuck] or fair
             first = holder[0] if holder else min(fair, key=lambda x: (self.priority(x), x))
             if free(chain[0]):
                 out[first] = chain[0]
