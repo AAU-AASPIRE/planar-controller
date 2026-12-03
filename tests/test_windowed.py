@@ -200,6 +200,20 @@ def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_o
     assert done[1][0] and sim.collisions == []
 
 
+def test_with_straight_moves_it_goes_along_the_edge_to_the_next_station_not_round_the_ring():
+    """sim-full-centred-straight: from Inspection down the edge to the Outfeed, from Stoppering along the
+    top edge to Capping, each one straight move; from Filling straight to the middle, turned there, and
+    straight on up into Stoppering."""
+    g = _graph("sim-full-centred-straight")
+    for start, goal, moves in (((0.9, 0.36, -math.pi / 2), (900, 60, None), [(0.9, 0.06)]),
+                               ((0.36, 0.66, 0.0), (600, 660, 0), [(0.6, 0.66)]),
+                               ((0.06, 0.36, math.pi / 2), (360, 660, 0),
+                                [(0.12, 0.36), (0.36, 0.36), (0.36, 0.6), (0.36, 0.66)])):
+        done, sim, _ = drive({1: goal}, poses={1: start}, graph=g, limit=30.0)
+        assert done[1][0] and sim.collisions == []
+        assert [(round(c[3], 3), round(c[4], 3)) for c in sim.commands if c[2] == "move"] == moves
+
+
 def test_with_the_stations_after_its_goal_it_arrives_turned_as_the_way_on_is_quickest():
     """The Infeed's dock says nothing of how to stand turned; with Filling next (a station taking it turned
     90, entered through its queue already turned so), it is turned on the way, not after."""

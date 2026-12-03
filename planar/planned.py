@@ -159,7 +159,7 @@ class RouteGraph:
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
         unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant",
-                               "turnBlocking"}
+                               "turnBlocking", "straight"}
         # a turn whose square holds another station's dock or queue is planned this much longer (s): the
         # planner turns there only where it clearly pays (that station is blocked meanwhile)
         self.turn_blocking = float(spec.get("turnBlocking", 0.0))
@@ -223,6 +223,8 @@ class RouteGraph:
             else:
                 for x, y in _points(spots, "turnSpots", 0):
                     self._spot(x, y)
+            if spec.get("straight"):
+                self._straight_links()
         self.buffers = []
         for x, y in _points(spec.get("buffers", []), "buffers", 0):
             name = self._by_xy.get(self._xy_key(x, y))
@@ -386,6 +388,38 @@ class RouteGraph:
         """Free mode: has this flyway a slot to turn from (a free one, a lane's or a dock's)?"""
         return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock")
                    for c in self.layout.flyway_cells(flyway))
+
+    def _straight_links(self):
+        """Free mode, ``straight``: straight moves along the lines through the flyways' centres, from a turn
+        spot on a flyway's centre to the next along its row or column (across the table straight, turned where
+        it must be, not slot by slot with a step aside onto each centre), and from a dock to the place in line
+        beside it (a dock, a queue place or a free slot: along the edge to the next station, not out through
+        its turn spot and round the ring; never back into its own queue)."""
+        lay = self.layout
+        fs = round(lay.flyway_size * 1000)
+        centres = {}
+        for n, p in self.places.items():
+            x, y = round(p.x * 1000), round(p.y * 1000)
+            if p.kind == "spot" and x % fs == fs // 2 and y % fs == fs // 2:
+                centres[(x, y)] = n
+        for (x, y), a in sorted(centres.items()):
+            for dx, dy in ((fs, 0), (0, fs)):
+                b = centres.get((x + dx, y + dy))
+                if b is not None:
+                    self._link(a, b)
+                    self._link(b, a)
+        for d in [p for p in self.places.values() if p.kind == "dock"]:
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                beside = {(i + di, j + dj) for i, j in d.cells} - d.cells
+                for o in sorted({self._owner[c] for c in beside if c in self._owner}):
+                    q = self.places[o]
+                    if q.kind not in ("slot", "queue", "dock"):
+                        continue
+                    if not (math.isclose(q.x, d.x) if dj else math.isclose(q.y, d.y)):
+                        continue                    # not in line: a step aside, not straight on
+                    if not (q.kind == "queue" and q.station == d.station):
+                        self._link(d.name, o)
+                    self._link(o, d.name)
 
     def _free_slots(self):
         """Free mode: every slot not a lane's, a dock's or a queue's is a place of its own."""
