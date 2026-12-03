@@ -155,30 +155,31 @@ class WindowedTable:
     def pin(self, xid, pinned=True):
         (self.pinned.add if pinned else self.pinned.discard)(xid)
 
-    def submit(self, xid, target, finished, heading=None):
+    def submit(self, xid, target, finished, heading=None, then=()):
         """To ``target`` (a pose on a place of the route graph); ``finished(ok, error, None)`` when there.
         ``heading`` (deg): turned so when there, where the place itself does not say (turned on the way,
-        where it is cheapest: as the next station will want it, say)."""
+        where it is cheapest: as the next station will want it, say). ``then``: the stations it goes to
+        after (its trip): where the place does not say how to be turned, turned as the way on is quickest."""
         place = self.graph.place_at(target.x, target.y)
         if place is None:
             return ErrorID.OUT_OF_RANGE
         if xid in self.goals:
             return ErrorID.BUSY
-        self.goals[xid] = [place, finished, None, heading]
+        self.goals[xid] = [place, finished, None, heading, tuple(then)]
         self._next = -INF                          # routed at the next tick
         return ErrorID.NONE
 
-    def visit(self, xid, chain, finished, aside=()):
+    def visit(self, xid, chain, finished, aside=(), then=()):
         """A station visit as one goal: to ``chain[0]`` (the station's dock) by way of the rest of
         ``chain`` (its queue, the place next to the dock first), stopping in the queue as long as the places
         ahead are taken; ``aside``: places to wait on should it stand on another station's dock with no
         place of the queue free (no holding one station while waiting for another). ``finished(ok, error,
-        None)`` once at the dock."""
+        None)`` once at the dock. ``then``: the stations after (``submit``)."""
         if xid in self.goals:
             return ErrorID.BUSY
         if any(p not in self.graph.places for p in chain):
             return ErrorID.OUT_OF_RANGE
-        self.goals[xid] = [chain[0], finished, None]
+        self.goals[xid] = [chain[0], finished, None, None, tuple(then)]
         self.visits[xid] = (tuple(chain), tuple(a for a in aside if a in self.graph.places))
         self._next = -INF
         return ErrorID.NONE
@@ -343,8 +344,12 @@ class WindowedTable:
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
             goal_of[xid] = targets.get(xid, goal[0])
+            then = goal[4] if len(goal) > 4 else ()
+            if then and xid in self.visits and goal_of[xid] != goal[0]:
+                then = (g.places[goal[0]].station,) + then      # (in its station's queue: the dock next)
             req = Request(xid, self.priority(xid), place, rz, [], end=g.places[goal_of[xid]].station, t0=t0,
-                          first=firsts, goal_rz=goal[3] if len(goal) > 3 and xid not in self.visits else None)
+                          first=firsts, goal_rz=goal[3] if len(goal) > 3 and xid not in self.visits else None,
+                          then=then)
             requests.append(req)
         # the route each had to the same goal: kept where it is about as quick (``stable_s``)
         self._prefer = {}

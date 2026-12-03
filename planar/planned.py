@@ -61,6 +61,7 @@ OBSTACLE_AGAIN_S = 0.5     # a move the PMC stopped (an obstacle) is sent again 
 WHEN_S = 1.0               # on a place with a wait limit, arrivals this far apart are states of their own
 AGAINST_FACTOR = 2.0       # free mode: a move against a lane's way is planned this much slower (a preference)
 HEADINGS = (0.0, 90.0, 180.0, -90.0)
+_END = object()            # (the search: a route's end with the way on counted)
 
 
 def heading(rz_deg):
@@ -605,6 +606,8 @@ class Request:
     t0: float = 0.0
     first: list = field(default_factory=list)
     goal_rz: float | None = None   # deg: turned so at its goal (where the place itself says nothing)
+    then: tuple = ()               # the stations after its goal, in order: each way it may stand turned
+    #                                at its goal costed by the way on through them alone (the whole trip)
 
 
 @dataclass(frozen=True)
@@ -705,6 +708,22 @@ class Planner:
         # (the route kept, only re-timed, unless another is that much quicker)
         self.keep_clear = False
         self.keep_s = 0.0
+        self._onwards = {}
+
+    def onwards(self, place, then):
+        """From ``place``, turned each of the four ways, on through the docks of the stations ``then`` in
+        order, alone on the table: [s] by heading (INF: no way). Cached (the table's routes do not change)."""
+        key = (place, tuple(then), frozenset(self.no_turn))
+        if key not in self._onwards:
+            furthest, expanded = getattr(self, "_furthest", 0), self.expanded
+            costs = []
+            for k in range(4):
+                req = Request(0, 0, place, HEADINGS[k], [Visit(s, 0.0, hold=False) for s in then])
+                tl = self._route(req, Reservations(self.margin), None)
+                costs.append(INF if tl is None else max(b for _, _, b, _ in tl.visits()))
+            self._furthest, self.expanded = furthest, expanded
+            self._onwards[key] = costs
+        return self._onwards[key]
 
     def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
@@ -911,8 +930,8 @@ class Planner:
 
         def h(place, leg):
             if leg < n:
-                return to_dock[leg].get(place, INF) + rest[leg]
-            return to_goal.get(place, INF) if goal else 0.0
+                return to_dock[leg].get(place, INF) + rest[leg] + least
+            return (to_goal.get(place, INF) if goal else 0.0) + least
 
         def station_of(leg):
             return visits[leg].station if leg < n else None
@@ -924,6 +943,14 @@ class Planner:
                 intervals[place] = res.safe_intervals(g.places[place].cells, req.xid, req.t0)
             return intervals[place]
 
+        # the whole trip: arriving turned each way costed by the way on (each heading's own end state)
+        onward = None
+        if req.then and goal is not None and not open_end and req.goal_rz is None and \
+                g.places[goal].rz is None:
+            onward = self.onwards(goal, req.then)
+            if min(onward) == INF:
+                onward = None
+        least = min(onward) if onward else 0.0
         self._furthest = 0                  # the furthest leg the search got to
         own = g.places[req.start].station   # the station it stands in (its queue or dock), if any
         start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
@@ -953,12 +980,20 @@ class Planner:
         expanded = 0
         while heap:
             _, _, f, _, t, state = heapq.heappop(heap)
+            if state[0] is _END:            # at its goal, the way on counted: the best end
+                self.expanded += expanded
+                return self._timeline(req, state[1], parent, best, visits, open_end)
             if t > best.get(state, INF) or f == INF:
                 continue
             place, hd, leg, direction, iv, _ = state
             self._furthest = max(self._furthest, leg)
             if leg == n and (open_end or ((goal is None or place == goal) and iv[1] == INF
                                           and (goal_hd is None or hd == goal_hd))):
+                if onward is not None:
+                    if onward[hd] < INF:    # to be taken once nothing else could end better
+                        fe = t + onward[hd]
+                        heapq.heappush(heap, (key(fe), 0, fe, next(tie), t, (_END, state)))
+                    continue
                 self.expanded += expanded
                 return self._timeline(req, state, parent, best, visits, open_end)
             expanded += 1

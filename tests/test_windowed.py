@@ -183,3 +183,24 @@ def test_with_only_junctions_to_turn_on_the_goal_is_given_back_not_hung_on():
     assert done.get(1, (True,))[0] is False
     assert wt.planner.no_turn and sim.collisions == []
     assert len([e for e in wt.events if e[2] == "refused"]) == len(wt.planner.no_turn)
+
+
+def test_with_the_stations_after_its_goal_it_arrives_turned_as_the_way_on_is_quickest():
+    """The Infeed's dock says nothing of how to stand turned; with Filling next (a station taking it turned
+    90, entered through its queue already turned so), it is turned on the way, not after."""
+    turned = {}
+    for then in ((), ("Filling",)):
+        sim = slow_driver({1: (0.9, 0.06, math.radians(-90))}, 1.0)        # on the Outfeed's dock
+        wt = WindowedTable(GRAPH, sim)
+        wt.connect([1])
+        done = {}
+        target = SimpleNamespace(x=0.06, y=0.18, rz=math.radians(-90))     # the Infeed's dock
+        assert wt.submit(1, target, lambda ok, error, _: done.setdefault(1, ok), then=then) == 0
+        t = 0.0
+        while not done and t < 60.0:
+            t += 0.05
+            sim.advance(t)
+            wt.tick(t)
+        assert done == {1: True} and sim.collisions == []
+        turned[then] = round(math.degrees(sim.read()[1].rz))
+    assert turned == {(): -90, ("Filling",): 90}
