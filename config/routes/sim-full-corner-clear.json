@@ -1,0 +1,22 @@
+{
+  "comment": "sim-full-corner with the middle left empty: its two flyways (1, 1) and (2, 1), inside the ring, unused (no waiting places, no turn spot there), so a shuttle whose next station is taken waits on the station it is on (the next for it in that station's queue), not aside in the middle. The middle is kept free for later (a way back across, say).",
+  "variant": "docks centred, straight moves, the Infeed in the corner, the middle empty",
+  "table": {"cols": 4, "rows": 3, "holes": []},
+  "free": true,
+  "straight": true,
+  "turnSpots": [[120, 120], [360, 120], [600, 120], [840, 120], [120, 360], [840, 360],
+                [120, 600], [360, 600], [600, 600], [840, 600]],
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
+  ],
+  "unused": [[1, 1], [2, 1]],
+  "stations": {
+    "Infeed":     {"dock": [60, 60, null],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
+    "Filling":    {"dock": [60, 360, 90],    "queue": []},
+    "Filling2":   {"dock": [60, 600, 90],    "queue": []},
+    "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
+    "Capping":    {"dock": [600, 660, 0],    "queue": []},
+    "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
+    "Outfeed":    {"dock": [900, 60, null],  "queue": [[900, 180]]}
+  }
+}

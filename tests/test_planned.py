@@ -255,6 +255,22 @@ def test_a_route_layout_says_its_table_and_is_refused_on_another():
         RouteGraph(Layout(cols=4, rows=3), holed)               # the full table: the hole's layout refused
 
 
+def test_unused_flyways_have_no_places_and_nothing_may_lie_in_them():
+    """sim-full-corner-clear: the middle's two flyways left out (the table has them; not holes), so no shuttle
+    waits or turns there; the shuttles go round it."""
+    from planar.planned import layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full-corner-clear.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    middle = g.layout.flyway_cells((1, 1)) | g.layout.flyway_cells((2, 1))
+    assert g.unused_cells == middle and not g.buffers
+    assert not any(p.cells & middle for p in g.places.values())
+    assert not any(e.cells & middle for es in g.out.values() for e in es)     # no move crosses it
+    with pytest.raises(LineError, match="in an unused flyway"):
+        RouteGraph(layout_of(spec), {**spec, "turnSpots": [*spec["turnSpots"], [360, 360]]})
+    with pytest.raises(LineError, match="not flyways of this table"):
+        RouteGraph(layout_of(spec), {**spec, "unused": [[4, 0]]})
+
+
 def test_one_station_in_front_of_a_flyway():
     with pytest.raises(LineError, match=r"in front of flyway \(0, 1\), as Filling's: one station in front of a flyway"):
         graph(stations={**SPEC["stations"], "Filling2": {"dock": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
