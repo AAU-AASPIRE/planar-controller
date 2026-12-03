@@ -1,0 +1,22 @@
+{
+  "comment": "sim-full-centred-straight with the Infeed in the bottom left corner, as the Outfeed in the bottom right: its dock at (60, 60) and its queue a straight line along the bottom edge behind it (5 places: with the dock, room for 6 shuttles). A loaded shuttle goes straight up the left edge from the Infeed's dock to Filling's.",
+  "variant": "docks centred, straight moves, the Infeed in the corner",
+  "table": {"cols": 4, "rows": 3, "holes": []},
+  "free": true,
+  "straight": true,
+  "turnSpots": [[120, 120], [360, 120], [600, 120], [840, 120], [120, 360], [360, 360], [840, 360],
+                [120, 600], [360, 600], [600, 600], [840, 600]],
+  "lanes": [
+    {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
+  ],
+  "buffers": [[540, 300], [660, 300], [540, 420], [660, 420]],
+  "stations": {
+    "Infeed":     {"dock": [60, 60, null],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
+    "Filling":    {"dock": [60, 360, 90],    "queue": []},
+    "Filling2":   {"dock": [60, 600, 90],    "queue": []},
+    "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
+    "Capping":    {"dock": [600, 660, 0],    "queue": []},
+    "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
+    "Outfeed":    {"dock": [900, 60, null],  "queue": [[900, 180]]}
+  }
+}
