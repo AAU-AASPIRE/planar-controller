@@ -138,9 +138,12 @@ class RouteGraph:
 
         {"lanes": [{"name", "points": [[x, y], ...], "oneWay"}],
          "turnSpots": [[x, y], ...],                         # flyway centres
+         "unused": [[c, r], ...],                            # flyways left out (the table has them)
          "stations": {"<name>": {"dock": [x, y, rz], "queue": [[x, y], ...],   # next to the dock first
                                  "entry": [[x, y], ...], "exit": [[x, y], ...]}}}
 
+    ``unused``: flyways (column, row) the planner leaves out though the table has them (not ``holes``): no
+    slot, turn spot or waiting place there, and no station or lane may lie in them; the shuttles go round.
     ``entry``: the places a shuttle joins the queue's tail (or the dock, without a queue) from; ``exit``:
     the places it leaves the dock to. Either may be a lane slot, another station's dock or queue tail, or
     a slot of neither (a link of its own: say, from the Outfeed to the Infeed's queue). LineError if the
@@ -159,7 +162,7 @@ class RouteGraph:
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
         unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant",
-                               "turnBlocking", "straight"}
+                               "turnBlocking", "straight", "unused"}
         # a turn whose square holds another station's dock or queue is planned this much longer (s): the
         # planner turns there only where it clearly pays (that station is blocked meanwhile)
         self.turn_blocking = float(spec.get("turnBlocking", 0.0))
@@ -171,6 +174,13 @@ class RouteGraph:
                             f"{', ' + str(sorted(holes)) + ' missing' if holes else ', none missing'}; this table is "
                             f"{layout.cols} x {layout.rows}"
                             f"{', ' + str(sorted(layout.holes)) + ' missing' if layout.holes else ', none missing'}")
+        unused = spec.get("unused", [])
+        if not (isinstance(unused, list) and all(isinstance(f, list) and len(f) == 2 for f in unused)):
+            raise LineError("unused: a list of [column, row] flyways")
+        self.unused = frozenset(tuple(f) for f in unused)
+        if self.unused - set(layout.flyways):
+            raise LineError(f"unused: {sorted(self.unused - set(layout.flyways))} not flyways of this table")
+        self.unused_cells = frozenset(c for f in self.unused for c in layout.flyway_cells(f))
         lanes, strict = [], set()
         for k, lane in enumerate(spec.get("lanes") or []):
             name = str(lane.get("name", f"lane {k + 1}"))
@@ -214,11 +224,11 @@ class RouteGraph:
                     raise LineError(f"turnSpots: all, junctions, all+junctions or a list of points, not {spots!r}")
                 if spots in ("all", "all+junctions"):
                     for fw in sorted(layout.flyways):
-                        if self._spot_cells_free(fw):
+                        if self._spot_cells_free(fw) and fw not in self.unused:
                             self._spot(*layout.flyway_center(fw))
                 if spots in ("junctions", "all+junctions"):
                     for jx, jy in layout.junctions:
-                        if self._spot_cells_free_at((jx, jy)):
+                        if self._spot_cells_free_at((jx, jy)) and not layout.spot_cells((jx, jy)) & self.unused_cells:
                             self._spot(jx, jy)
             else:
                 for x, y in _points(spots, "turnSpots", 0):
@@ -259,6 +269,8 @@ class RouteGraph:
         return (round(x * 1000), round(y * 1000))
 
     def _add(self, place):
+        if place.cells & self.unused_cells:
+            raise LineError(f"{place.name}: in an unused flyway")
         for c in place.cells:
             if place.kind != "spot" and c in self._owner:
                 raise LineError(f"{place.name}: slot {c} is already {self._owner[c]}'s")
@@ -425,7 +437,7 @@ class RouteGraph:
         """Free mode: every slot not a lane's, a dock's or a queue's is a place of its own."""
         lay = self.layout
         for c in sorted(lay.cells):
-            if c not in self._owner:
+            if c not in self._owner and c not in self.unused_cells:
                 self._add(Place(self._slot_name(c), "slot", *lay.center(c), frozenset([c])))
 
     def _free_links(self):
