@@ -342,12 +342,23 @@ class WindowedTable:
         res = WindowedReservations(self.margin, now + self.window_s)
         requests, stands, goal_of = [], {}, {}
         waiting = set()             # visitors with no place to go yet (dock taken, the queue ahead full)
-        starts = {}
+        starts, off = {}, {}
         for xid in self.xids:
             r = readings.get(xid)
-            if r is not None:
-                starts[xid] = self._start(xid, r, now)
-        targets = self._targets({x: s[0] for x, s in starts.items() if readings[x].state != "off"})
+            if r is None:
+                continue
+            if r.state == "off":
+                # switched off (hit something), maybe between slots, mid-move: it holds every slot it covers,
+                # for good (counted as on one place, the others were routed into the rest of it)
+                lay = g.layout
+                cells = lay.cells_in(lay.square(r.x, r.y, r.rz))
+                near = min(g.places.values(), key=lambda p: math.hypot(p.x - r.x, p.y - r.y))
+                off[xid] = (near.name, cells)
+                stands[xid] = (near.name, math.degrees(r.rz), now, [])
+                res.add(xid, cells, now, INF, static=True)
+                continue
+            starts[xid] = self._start(xid, r, now)
+        targets = self._targets({x: s[0] for x, s in starts.items()})
         self.targets = {x: p for x, p in targets.items()}
         for xid, (place, rz, t0, first) in starts.items():
             r = readings[xid]
@@ -355,7 +366,7 @@ class WindowedTable:
             if first is not None:
                 res.add(xid, first.cells, now, t0)
             goal = self.goals.get(xid)
-            if goal is None or r.state == "off" or xid in self.pinned:     # (pinned: held where it is)
+            if goal is None or xid in self.pinned:     # (pinned: held where it is)
                 stands[xid] = (place, rz, t0, firsts)
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
@@ -395,7 +406,7 @@ class WindowedTable:
         for q in failed:
             stands[q.xid] = (q.start, q.rz, q.t0, list(q.first))
         for xid, (place, rz, t0, firsts) in stands.items():
-            cells = g.places[place].cells
+            cells = off[xid][1] if xid in off else g.places[place].cells
             timelines[xid] = Timeline(xid, INF, list(firsts) + [Step("stay", place, place, t0, INF, rz, cells)])
         for xid, goal in self.goals.items():
             if xid in out or xid in waiting:        # (waiting its turn is not being blocked)

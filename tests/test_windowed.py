@@ -306,3 +306,54 @@ def test_a_visitor_given_the_dock_with_no_route_gives_it_up_to_another_visitor()
         wt.tick(t)
     assert arrived == [(2, True)] and t < 8.0
     assert sim.collisions == [] and not any(e[2] == "blocked" for e in wt.events)
+
+def _hit_between_slots():
+    """lab: 3 hit while moving, stopped at (136, 136) mm, between four slots by the Infeed (seen in
+    aaspire-mas's quarantine test); 1 on Filling's dock."""
+    g = _graph("lab")
+    dock = g.places[g.stations["Filling"].dock]
+    sim = slow_driver({1: (dock.x, dock.y, 0.0), 3: (0.136, 0.136, 0.0)}, 1.0, g)
+    sim.accident(3)
+    wt = WindowedTable(g, sim)
+    wt.connect([1, 3])
+    covered = g.layout.cells_in(g.layout.square(0.136, 0.136))
+    return g, sim, wt, covered
+
+
+def _run(sim, wt, done, limit):
+    t = 0.0
+    while not done and t < limit:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    return t
+
+
+def test_a_shuttle_switched_off_between_slots_holds_every_slot_it_covers():
+    """Counted as on one slot, the others were routed through the rest it covers and stopped there for an
+    obstacle, again and again. Now they go round it."""
+    g, sim, wt, covered = _hit_between_slots()
+    out = g.places[g.stations["Outfeed"].dock]
+    done = []
+    assert wt.submit(1, SimpleNamespace(x=out.x, y=out.y, rz=0.0), lambda ok, error, _: done.append(ok)) == 0
+    t = _run(sim, wt, done, 30.0)
+    assert done == [True] and t < 15.0 and sim.collisions == []
+    assert not any(e[2] in ("unplanned", "fault") for e in wt.events)
+    assert covered == {(0, 0), (0, 1), (1, 0), (1, 1)}
+
+
+def test_a_goal_on_a_slot_a_switched_off_shuttle_covers_is_given_back_blocked():
+    """The Infeed's dock under it: no way there; the goal is given back, not driven into it."""
+    g, sim, wt, covered = _hit_between_slots()
+    infeed = g.places[g.stations["Infeed"].dock]
+    assert infeed.cells <= covered
+    done = []
+    assert wt.submit(1, SimpleNamespace(x=infeed.x, y=infeed.y, rz=0.0), lambda ok, error, _: done.append(ok)) == 0
+    _run(sim, wt, done, 30.0)
+    assert done == [False] and sim.collisions == []
+    assert not any(c in covered for c in sim_cells(sim, g, 1))
+
+
+def sim_cells(sim, g, xid):
+    xb = sim.xbots[xid]
+    return g.layout.cells_in(g.layout.square(xb.x, xb.y))
