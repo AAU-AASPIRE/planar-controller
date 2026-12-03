@@ -423,10 +423,13 @@ class LiveView:
                                      transform=self.lg.transAxes)
         draw_graph(self.ax, g, faint=True)
         self.body, self.trail, self.route, self.label, self.sticker, self.arrow = {}, {}, {}, {}, {}, {}
+        self.pending = {}
         for xid, k in xids.items():
             c = SERIES[(k - 1) % 8]
             self.route[xid], = self.ax.plot([], [], color=c, lw=2.6, zorder=6, solid_capstyle="round",
                                             solid_joinstyle="round")
+            # where it is sent but not routed yet (waiting its turn, or the next re-plan): thin, dotted
+            self.pending[xid], = self.ax.plot([], [], color=c, lw=1.0, ls=(0, (1, 2.5)), zorder=5.5)
             self.trail[xid], = self.ax.plot([], [], color=c, lw=1.0, alpha=0.5, zorder=5)
             # As Planar Motor's tool draws a shuttle: white, a black edge; its colour on a sticker with its number.
             self.body[xid] = Polygon([[0, 0]] * 4, closed=True, facecolor="white", edgecolor="black", lw=2.0,
@@ -480,6 +483,9 @@ class LiveView:
                         line.append(xy(g, s.to))
             shift = (k - (len(self.xids) + 1) / 2) * 9          # side by side where routes share a lane
             self.route[xid].set_data([p[0] + shift for p in line], [p[1] + shift for p in line])
+            goal = (getattr(table, "goals", None) or {}).get(xid)
+            rest = [line[-1], goal] if goal is not None and math.dist(line[-1], goal) > 1.0 else []
+            self.pending[xid].set_data([p[0] + shift for p in rest], [p[1] + shift for p in rest])
         said = [e for e in table.events if e[2] not in ("planned", "go")]
         last = said[-1] if said else None
         text = f"t = {now:5.1f} s     plans made: {table.replans}"
