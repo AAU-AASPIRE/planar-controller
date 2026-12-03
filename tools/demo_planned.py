@@ -422,7 +422,7 @@ class LiveView:
         self.log_text = self.lg.text(0, 1, "", va="top", ha="left", family="monospace", fontsize=7.5, color=INK,
                                      transform=self.lg.transAxes)
         draw_graph(self.ax, g, faint=True)
-        self.body, self.trail, self.route, self.label, self.sticker = {}, {}, {}, {}, {}
+        self.body, self.trail, self.route, self.label, self.sticker, self.arrow = {}, {}, {}, {}, {}, {}
         for xid, k in xids.items():
             c = SERIES[(k - 1) % 8]
             self.route[xid], = self.ax.plot([], [], color=c, lw=2.6, zorder=6, solid_capstyle="round",
@@ -435,7 +435,10 @@ class LiveView:
             self.sticker[xid] = Circle((0, 0), g.layout.xbot_size * 1000 * 0.22, facecolor=c, edgecolor="none",
                                        zorder=8.5)
             self.ax.add_patch(self.sticker[xid])
-            self.label[xid] = self.ax.text(0, 0, str(k), ha="center", va="center", color="white", fontsize=10,
+            # Which way it is turned: as the stations' arrows, the side that faces a module when docked there.
+            self.arrow[xid] = Polygon([[0, 0]] * 3, closed=True, facecolor="black", edgecolor="none", zorder=8.6)
+            self.ax.add_patch(self.arrow[xid])
+            self.label[xid] =self.ax.text(0, 0, str(k), ha="center", va="center", color="white", fontsize=10,
                                            fontweight="bold", zorder=9)
         self.title = self.ax.set_title("", fontsize=10, color=INK, loc="left")
         self.last_timeline = -1.0
@@ -458,7 +461,13 @@ class LiveView:
             self.body[xid].set_xy(corners)
             self.label[xid].set_position((x, y))
             self.sticker[xid].set_center((x, y))
-            pts = track_xy[xid][-100:]                 # the last two seconds or so
+            a = rz + math.pi / 2
+            u, v = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+            tip, base, w = half * 0.9, half * 0.55, half * 0.2
+            self.arrow[xid].set_xy([(x + tip * u[0], y + tip * u[1]),
+                                    (x + base * u[0] + w * v[0], y + base * u[1] + w * v[1]),
+                                    (x + base * u[0] - w * v[0], y + base * u[1] - w * v[1])])
+            pts =track_xy[xid][-100:]                 # the last two seconds or so
             self.trail[xid].set_data([p[1] for p in pts], [p[2] for p in pts])
             track = table.executor.tracks.get(xid)
             line = [(x, y)]
