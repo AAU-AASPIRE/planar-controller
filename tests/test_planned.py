@@ -332,3 +332,26 @@ def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_withou
         assert (tl is None) == (open_way is None)
         if open_way is None:
             assert planner.expanded == before
+
+
+def test_in_its_station_s_queue_a_shuttle_bound_further_up_it_moves_only_up_the_queue():
+    """sim-full-centred-straight, the Infeed's queue along the bottom: a shuttle on its 4th place sent to the
+    3rd, which another leaves only later, waits where it is and moves up one place, not out round the middle
+    and back in along the queue with a run-up (as quick or a little quicker, timed alone)."""
+    from planar.planned import Reservations, layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full-centred-straight.json").read_text(encoding="utf-8"))
+    g = RouteGraph(layout_of(spec), spec)
+    for leaves in (0.6, 1.0, 1.5, 2.0, 3.0):
+        planner = Planner(g)
+        planner.quantum = 0.5                       # (as the agents' table: stable_s)
+        res = Reservations()
+        res.add(2, g.places["Q:Infeed:3"].cells, 0.0, leaves)
+        tl = planner._route(Request(9, 0, "Q:Infeed:4", 90.0, [], end="Infeed"), res, "Q:Infeed:3")
+        moves = [(s.frm, s.to) for s in tl.steps if s.kind == "move"]
+        assert moves == [("Q:Infeed:4", "Q:Infeed:3")], (leaves, moves)
+    # one standing for good in the way (nowhere to go): round it, out of the queue
+    from planar.planned import INF
+    res = Reservations()
+    res.add(2, g.places["Q:Infeed:3"].cells, 0.0, INF, static=True)
+    tl = Planner(g)._route(Request(9, 0, "Q:Infeed:4", 90.0, [], end="Infeed"), res, "Q:Infeed:2")
+    assert tl is not None and any(g.places[s.to].station != "Infeed" for s in tl.steps if s.kind == "move")

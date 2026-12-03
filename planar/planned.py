@@ -1022,6 +1022,18 @@ class Planner:
         least = min(onward) if onward else 0.0
         self._furthest = 0                  # the furthest leg the search got to
         own = g.places[req.start].station   # the station it stands in (its queue or dock), if any
+        # in its station's queue, bound further up it (a place ahead, the dock): only up the queue, or it
+        # waits; never out and back in with a run-up (driving costs the search nothing, so a loop round the
+        # middle that arrives no later would do)
+        # (unless a shuttle stands for good on a place on the way up, one with nowhere to go: round it)
+        up_only = (n == 0 and own is not None and goal is not None and g.places[req.start].kind == "queue"
+                   and g.places[goal].station == own)
+        if up_only:
+            lo, hi = _rank(g.places[goal]), _rank(g.places[req.start])
+            ahead = {c for pl in g.places.values() if pl.station == own and pl.kind in ("queue", "dock")
+                     and lo <= _rank(pl) < hi for c in pl.cells}
+            up_only = not any(x != req.xid and b == INF and a <= req.t0 + 1e-9
+                              for c in ahead for a, b, x, _ in res.by_cell.get(c, ()))
         start_iv = next((iv for iv in ivs(req.start) if iv[0] <= req.t0 + 1e-9 < iv[1]), None)
         if start_iv is None:
             return None
@@ -1116,6 +1128,8 @@ class Planner:
                 if not g.allowed(e.to, station_of(leg), req.end if leg == n else None) and                         not (own is not None and g.places[e.to].station == own):
                     continue                # (out of the station it stands in: on through its places)
                 q = g.places[e.to]
+                if up_only and not (q.station == own and _rank(q) < _rank(p)):
+                    continue
                 if leg < n and q.kind == "dock" and e.to != docks[leg]:
                     continue
                 if q.kind in ("queue", "dock") and q.station != p.station and \
@@ -1194,11 +1208,14 @@ class Planner:
         return Timeline(req.xid, req.priority, steps)
 
 
+def _rank(place):
+    """A station's place's rank: its dock 0, its queue's places 1, 2, ... from the dock."""
+    return 0 if place.kind == "dock" else place.rank
+
+
 def _beyond(graph, place, goal):
     """In the end station, is place past goal (nearer the dock than the place it is to stop on)?"""
-    p, q = graph.places[place], graph.places[goal]
-    rank = lambda x: 0 if x.kind == "dock" else x.rank
-    return rank(p) < rank(q)
+    return _rank(graph.places[place]) < _rank(graph.places[goal])
 
 
 # --- executing ---------------------------------------------------------------------------------
