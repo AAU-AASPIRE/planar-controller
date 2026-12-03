@@ -185,6 +185,33 @@ def test_with_only_junctions_to_turn_on_the_goal_is_given_back_not_hung_on():
     assert len([e for e in wt.events if e[2] == "refused"]) == len(wt.planner.no_turn)
 
 
+def test_with_its_dock_taken_and_no_queue_place_free_a_visitor_does_not_move_and_is_not_searched_for():
+    """Filling has no queue on sim-full-centred-straight: with another on its dock the visitor stays where it
+    stands, unsearched (no search would find a way), and is not given back blocked however long it waits;
+    once the dock is free it goes in."""
+    g = _graph("sim-full-centred-straight")
+    sim = slow_driver({1: (0.06, 0.36, math.pi / 2), 2: (0.3, 0.06, math.pi / 2)}, 1.0, g)
+    wt = WindowedTable(g, sim)
+    wt.connect([1, 2])
+    searched, route = [], wt.planner._route
+    wt.planner._route = lambda req, *a, **k: searched.append(req.xid) or route(req, *a, **k)
+    arrived = []
+    assert wt.visit(2, [g.stations["Filling"].dock], lambda ok, error, _: arrived.append((ok, sim.now))) == 0
+    t = 0.0
+    while t < 30.0:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    assert arrived == [] and not [c for c in sim.commands if c[1] == 2]       # waited, unmoved, not failed
+    assert 2 not in searched
+    assert wt.submit(1, SimpleNamespace(x=0.42, y=0.42, rz=math.pi / 2), lambda *a: None) == 0  # 1 leaves
+    while not arrived and t < 60.0:
+        t += 0.05
+        sim.advance(t)
+        wt.tick(t)
+    assert arrived and arrived[0][0] and sim.collisions == []
+
+
 def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_only():
     """The modules' docks as on the real modules (sim-full-centred): centred on their flyway at the edge,
     right in front of its centre, so a shuttle turns on the centre and moves straight in and out."""

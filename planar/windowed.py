@@ -326,6 +326,7 @@ class WindowedTable:
         readings = self.driver.read()
         res = WindowedReservations(self.margin, now + self.window_s)
         requests, stands, goal_of = [], {}, {}
+        waiting = set()             # visitors with no place to go yet (dock taken, the queue ahead full)
         starts = {}
         for xid in self.xids:
             r = readings.get(xid)
@@ -344,6 +345,13 @@ class WindowedTable:
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
             goal_of[xid] = targets.get(xid, goal[0])
+            if xid in self.visits and goal_of[xid] == place and place != goal[0]:
+                # nowhere to go yet (its station's dock taken, the queue ahead of it full): it does not move,
+                # and is not searched for, until a place ahead frees; the others go round it
+                stands[xid] = (place, rz, t0, firsts)
+                res.add(xid, g.places[place].cells, t0, INF, static=True)
+                waiting.add(xid)
+                continue
             then = goal[4] if len(goal) > 4 else ()
             if then and xid in self.visits and goal_of[xid] != goal[0]:
                 then = (g.places[goal[0]].station,) + then      # (in its station's queue: the dock next)
@@ -375,7 +383,7 @@ class WindowedTable:
             cells = g.places[place].cells
             timelines[xid] = Timeline(xid, INF, list(firsts) + [Step("stay", place, place, t0, INF, rz, cells)])
         for xid, goal in self.goals.items():
-            if xid in out:
+            if xid in out or xid in waiting:        # (waiting its turn is not being blocked)
                 goal[2] = None
             elif goal[2] is None:
                 goal[2] = now
