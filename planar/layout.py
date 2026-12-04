@@ -3,7 +3,7 @@
 import math
 import xml.etree.ElementTree as ET
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 Cell = tuple[int, int]
@@ -73,30 +73,40 @@ def is_square_aligned(rz, tolerance=ANGLE_TOLERANCE_RAD):
 
 @dataclass(frozen=True)
 class Layout:
-    """A flyway grid with missing tiles and square xbot-sized routing cells."""
+    """A flyway grid with missing tiles and square routing cells: xbot-sized, or (``cell_size``) a whole
+    fraction of an xbot, so that a place can stand on the half lines (``fine``)."""
     cols: int
     rows: int
     holes: frozenset = frozenset()
     flyway_size: float = 0.24
     xbot_size: float = 0.12
+    cell_size: float | None = None     # None: xbot-sized (an xbot is one cell)
 
     def __post_init__(self):
-        """Require a whole number of xbot widths per flyway."""
+        """Require a whole number of xbot widths per flyway, and of cells per xbot width."""
         per = self.flyway_size / self.xbot_size
         if abs(per - round(per)) > 1e-9:
             raise ValueError("the flyway size must be a whole number of xbot widths")
+        sub = self.xbot_size / self.pitch
+        if abs(sub - round(sub)) > 1e-9 or round(sub) < 1:
+            raise ValueError("the cell size must be a whole fraction of the xbot's width")
+
+    def fine(self):
+        """The same table with cells half an xbot wide: an xbot covers 2 x 2 of them, so places may stand on
+        the half lines (60 mm) and still be told apart from their neighbours."""
+        return replace(self, cell_size=self.xbot_size / 2)
 
     # --- the lattice -----------------------------------------------------------------------
 
     @property
     def pitch(self):
         """Return the routing-cell spacing in metres."""
-        return self.xbot_size
+        return self.cell_size or self.xbot_size
 
     @property
     def per_flyway(self):
         """Return the number of routing cells along one flyway edge."""
-        return round(self.flyway_size / self.xbot_size)
+        return round(self.flyway_size / self.pitch)
 
     @property
     def width(self):
@@ -175,7 +185,7 @@ class Layout:
         """
         (sx, sy), (tx, ty) = start, target
         d = math.hypot(tx - sx, ty - sy)
-        k = self.pitch / d if d > EXACT_M else 0.0
+        k = self.xbot_size / d if d > EXACT_M else 0.0
         x0, y0, x1, y1 = hull(self.square(sx - (tx - sx) * k, sy - (ty - sy) * k), self.square(tx, ty))
         m = TRAIL_MARGIN_M
         return (x0 - m, y0 - m, x1 + m, y1 + m)
@@ -184,7 +194,7 @@ class Layout:
         """The box a straight move from start to target sweeps beyond the slot it starts on."""
         (sx, sy), (tx, ty) = start, target
         d = math.hypot(tx - sx, ty - sy)
-        k = min(1.0, self.pitch / d) if d > EXACT_M else 1.0
+        k = min(1.0, self.xbot_size / d) if d > EXACT_M else 1.0
         return hull(self.square(sx + (tx - sx) * k, sy + (ty - sy) * k), self.square(tx, ty))
 
     def flyway_box(self, flyway):

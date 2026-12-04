@@ -294,6 +294,57 @@ def test_free_mode_any_neighbour_the_ring_its_way_and_every_station_from_every_o
     assert not g.allowed("Q:Inspection:1", "Outfeed") and g.allowed("Q:Inspection:1", "Inspection")
 
 
+
+def _corner_clear_turned(**changes):
+    from planar.planned import layout_of
+    spec = json.loads((ROOT / "config" / "routes" / "sim-full-corner-clear-turned.json").read_text(encoding="utf-8"))
+    spec = {**spec, **changes.pop("top", {})}
+    for name, st in changes.items():
+        spec["stations"] = {**spec["stations"], name: {**spec["stations"][name], **st}}
+    return layout_of(spec), spec
+
+
+def test_fine_cells_change_nothing_where_every_place_is_on_the_slots():
+    lay, spec = _corner_clear_turned()
+    coarse = RouteGraph(lay, spec)
+    fine = RouteGraph(lay, {**spec, "fine": True})
+    assert fine.layout.pitch == pytest.approx(0.06) and coarse.layout.pitch == pytest.approx(0.12)
+    assert set(fine.places) == set(coarse.places)
+    links = lambda g: {(e.frm, e.to, e.against) for edges in g.out.values() for e in edges}
+    assert links(fine) == links(coarse)
+    assert fine.keep_clear == coarse.keep_clear and fine.spot_stations == coarse.spot_stations
+    # a place on a slot: the 2 x 2 fine cells under it; a dock between two slots: its own 2 x 2 (not the 4 x 2 of
+    # the two coarse cells it straddles)
+    assert all(len(p.cells) == 4 for p in fine.places.values() if p.kind != "spot")
+    assert all(len(coarse.places[n].cells) in (1, 2) for n, p in fine.places.items() if p.kind == "dock")
+
+
+def test_fine_a_queue_place_on_the_half_line_between_two_docks():
+    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 480]]})
+    g = RouteGraph(lay, spec)
+    q = g.places["Q:Filling2:1"]
+    assert (q.x, q.y) == (0.06, 0.48) and len(q.cells) == 4
+    assert not q.cells & g.places["D:Filling"].cells and not q.cells & g.places["D:Filling2"].cells
+    links = {(e.frm, e.to) for edges in g.out.values() for e in edges}
+    assert ("Q:Filling2:1", "D:Filling2") in links and ("D:Filling", "Q:Filling2:1") in links
+    assert g.allowed("Q:Filling2:1", "Filling2") and not g.allowed("Q:Filling2:1", "Filling")
+    # without fine cells it is no slot's centre
+    with pytest.raises(LineError, match=r"queue place \(60, 480\) mm is not a slot's centre"):
+        RouteGraph(lay, {**spec, "fine": False})
+
+
+def test_fine_places_that_overlap_are_still_refused():
+    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 540]]})
+    with pytest.raises(LineError, match=r"is already D:Filling2's"):
+        RouteGraph(lay, spec)
+    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 450]]})
+    with pytest.raises(LineError, match=r"not a slot's centre or a point of the 60 mm half lines"):
+        RouteGraph(lay, spec)                       # 30 mm off: between the half lines
+    lay, spec = _corner_clear_turned(top={"fine": True, "free": False})
+    with pytest.raises(LineError, match="fine: in free mode only"):
+        RouteGraph(lay, spec)
+
+
 def test_free_mode_plans_routed_in_priority_order_do_not_collide():
     from planar.planned import layout_of
     spec = json.loads((ROOT / "config" / "routes" / "sim-full.json").read_text(encoding="utf-8"))

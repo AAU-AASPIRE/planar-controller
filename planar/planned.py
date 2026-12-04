@@ -153,7 +153,12 @@ class RouteGraph:
     def __init__(self, layout, spec):
         if isinstance(spec, str):
             spec = load_spec(spec)
-        self.layout = layout
+        # fine (free mode): cells half an xbot wide (``layout`` then), so that a dock or a queue place may
+        # stand on the half lines (60 mm) and be told apart from its neighbours; the free and lane slots stay
+        # xbot-sized (``routing``), each a place of 2 x 2 cells
+        self.fine = bool(spec.get("fine", False))
+        self.routing = layout
+        self.layout = layout.fine() if self.fine and layout.cell_size is None else layout
         self.spec = spec
         self.places = {}
         self.out = defaultdict(list)
@@ -162,12 +167,14 @@ class RouteGraph:
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
         unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant",
-                               "turnBlocking", "straight", "unused"}
+                               "turnBlocking", "straight", "unused", "fine"}
         # a turn whose square holds another station's dock or queue is planned this much longer (s): the
         # planner turns there only where it clearly pays (that station is blocked meanwhile)
         self.turn_blocking = float(spec.get("turnBlocking", 0.0))
         if unknown:
             raise LineError(f"the route layout: unknown {', '.join(sorted(unknown))}")
+        if self.fine and not self.free:
+            raise LineError("fine: in free mode only")
         if "table" in spec and table_of(spec) != (layout.cols, layout.rows, frozenset(layout.holes)):
             cols, rows, holes = table_of(spec)
             raise LineError(f"the route layout is for a table of {cols} x {rows} flyways"
@@ -180,7 +187,7 @@ class RouteGraph:
         self.unused = frozenset(tuple(f) for f in unused)
         if self.unused - set(layout.flyways):
             raise LineError(f"unused: {sorted(self.unused - set(layout.flyways))} not flyways of this table")
-        self.unused_cells = frozenset(c for f in self.unused for c in layout.flyway_cells(f))
+        self.unused_cells = frozenset(c for f in self.unused for c in self.layout.flyway_cells(f))
         lanes, strict = [], set()
         for k, lane in enumerate(spec.get("lanes") or []):
             name = str(lane.get("name", f"lane {k + 1}"))
@@ -189,14 +196,15 @@ class RouteGraph:
                 strict.add(name)
         if not lanes and not self.free:
             raise LineError("the route layout: lanes, at least one")
-        self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), layout) if lanes else None
-        self.lane_cells = self.lines.lane_cells if lanes else frozenset()
+        self.lines = Lines(LineSpec(tuple(lanes), (), (), json.dumps(spec)), self.routing) if lanes else None
+        self.lane_cells = self.lines.lane_cells if lanes else frozenset()      # routing slots
+        self.lane_fine = frozenset(f for c in self.lane_cells for f in self._fine_of(c))
         self.strict_cells = frozenset(c for lane, cells in (self.lines.lanes if lanes else ()) if lane.name in strict
                                       for c in cells)
         for _, cells in (self.lines.lanes if lanes else ()):
             for c in cells:
-                if c not in self._owner:
-                    self._add(Place(self._slot_name(c), "lane", *layout.center(c), frozenset([c])))
+                if self._slot_name(c) not in self.places:
+                    self._add(Place(self._slot_name(c), "lane", *self.routing.center(c), self._fine_of(c)))
         for lane, cells in (self.lines.lanes if lanes else ()):
             for a, b in zip(cells, cells[1:]):
                 self._link(self._slot_name(a), self._slot_name(b))
@@ -228,7 +236,7 @@ class RouteGraph:
                             self._spot(*layout.flyway_center(fw))
                 if spots in ("junctions", "all+junctions"):
                     for jx, jy in layout.junctions:
-                        if self._spot_cells_free_at((jx, jy)) and not layout.spot_cells((jx, jy)) & self.unused_cells:
+                        if self._spot_cells_free_at((jx, jy)) and not self.layout.spot_cells((jx, jy)) & self.unused_cells:
                             self._spot(jx, jy)
             else:
                 for x, y in _points(spots, "turnSpots", 0):
@@ -247,8 +255,8 @@ class RouteGraph:
                               for p in self.places.values() if p.kind == "spot"}
         # the slots to keep clear (``Planner.keep_clear``): lane and free slots in a flyway with a turn spot
         # (a shuttle turning there needs the whole flyway) or a station's dock (the way in and out)
-        fs = layout.flyway_size
-        flyway = lambda c: tuple(int(v // fs) for v in layout.center(c))
+        fs = self.layout.flyway_size
+        flyway = lambda c: tuple(int(v // fs) for v in self.layout.center(c))
         dock_flyways = {flyway(c) for p in self.places.values() if p.kind == "dock" for c in p.cells}
         spot_cells = {c for p in self.places.values() if p.kind == "spot" for c in p.cells}
         self.keep_clear = frozenset(n for n, p in self.places.items() if p.kind in ("slot", "lane")
@@ -261,6 +269,25 @@ class RouteGraph:
         self._dist_cache = {}
 
     # building
+
+    def _fine_of(self, cell):
+        """The cells under a routing slot: itself, or (``fine``) the 2 x 2 under it."""
+        if self.layout is self.routing:
+            return frozenset([cell])
+        return self.layout.cells_in(self.routing.cell_box(cell))
+
+    def _place_cells(self, x, y):
+        """The cells of a waiting place centred here: a routing slot's, or (``fine``) the 2 x 2 under a point
+        of the half lines; None if it is neither."""
+        if not self.fine:
+            cell = self.routing.cell_at(x, y)
+            return None if cell is None else frozenset([cell])
+        lay = self.layout
+        n = round(lay.xbot_size / lay.pitch)
+        half = lay.xbot_size / 2
+        aligned = all(abs((v - half) / lay.pitch - round((v - half) / lay.pitch)) < 1e-6 for v in (x, y))
+        cells = lay.cells_in(lay.square(x, y))
+        return cells if aligned and lay.on_table(x, y) and len(cells) == n * n else None
 
     def _slot_name(self, cell):
         return f"{cell[0]},{cell[1]}"
@@ -344,7 +371,7 @@ class RouteGraph:
         if not lay.on_table(x, y):
             raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is not on the table")
         cells = lay.cells_in(lay.square(x, y))
-        if cells & self.lane_cells:
+        if cells & self.lane_fine:
             raise LineError(f"stations.{name}: the dock {self._mm(x, y)} is on a lane (a shuttle held there would block it)")
         flyway = (math.floor(x / lay.flyway_size), math.floor(y / lay.flyway_size))
         other = getattr(self, "_fronts", {}).get(flyway)
@@ -355,13 +382,14 @@ class RouteGraph:
         self._add(Place(f"D:{name}", "dock", x, y, cells, station=name, rz=rz))
         queue = []
         for k, (qx, qy) in enumerate(_points(st.get("queue", []), f"stations.{name}: queue", 0), start=1):
-            cell = lay.cell_at(qx, qy)
-            if cell is None:
-                raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is not a slot's centre")
-            if cell in self.lane_cells:
+            cells = self._place_cells(qx, qy)
+            if cells is None:
+                raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is not a slot's centre"
+                                f"{' or a point of the 60 mm half lines' if self.fine else ''}")
+            if cells & self.lane_fine:
                 raise LineError(f"stations.{name}: queue place {self._mm(qx, qy)} is on a lane")
             qname = f"Q:{name}:{k}"
-            self._add(Place(qname, "queue", qx, qy, frozenset([cell]), station=name, rank=k))
+            self._add(Place(qname, "queue", qx, qy, cells, station=name, rank=k))
             queue.append(qname)
         self.stations[name] = Station(name, f"D:{name}", tuple(queue), rz)
 
@@ -370,12 +398,14 @@ class RouteGraph:
         found = self._by_xy.get(self._xy_key(x, y))
         if found is not None:
             return found
-        cell = self.layout.cell_at(x, y)
+        cell = self.routing.cell_at(x, y)
         if cell is None:
             raise LineError(f"{what}: {self._mm(x, y)} is no slot's centre, dock or turn spot")
-        if cell in self._owner:
-            raise LineError(f"{what}: {self._mm(x, y)} is part of {self._owner[cell]}")
-        self._add(Place(self._slot_name(cell), "slot", x, y, frozenset([cell])))
+        cells = self._fine_of(cell)
+        taken = sorted(c for c in cells if c in self._owner)
+        if taken:
+            raise LineError(f"{what}: {self._mm(x, y)} is part of {self._owner[taken[0]]}")
+        self._add(Place(self._slot_name(cell), "slot", x, y, cells))
         return self._slot_name(cell)
 
     def _station_links(self, name, st):
@@ -422,8 +452,14 @@ class RouteGraph:
                     self._link(b, a)
         for d in [p for p in self.places.values() if p.kind == "dock"]:
             for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                beside = {(i + di, j + dj) for i, j in d.cells} - d.cells
-                for o in sorted({self._owner[c] for c in beside if c in self._owner}):
+                # the place beside: touching it, or (fine) the first across a gap up to a shuttle wide (as on
+                # xbot-sized cells, where a dock off the slots covers two and touches the next)
+                for k in (range(1, 2 + round(self.layout.xbot_size / self.layout.pitch)) if self.fine else (1,)):
+                    beside = {(i + di * k, j + dj * k) for i, j in d.cells} - d.cells
+                    owners = sorted({self._owner[c] for c in beside if c in self._owner} - {d.name})
+                    if owners:
+                        break
+                for o in owners:
                     q = self.places[o]
                     if q.kind not in ("slot", "queue", "dock"):
                         continue
@@ -435,10 +471,11 @@ class RouteGraph:
 
     def _free_slots(self):
         """Free mode: every slot not a lane's, a dock's or a queue's is a place of its own."""
-        lay = self.layout
+        lay = self.routing
         for c in sorted(lay.cells):
-            if c not in self._owner and c not in self.unused_cells:
-                self._add(Place(self._slot_name(c), "slot", *lay.center(c), frozenset([c])))
+            cells = self._fine_of(c)
+            if not any(f in self._owner for f in cells) and not cells & self.unused_cells:
+                self._add(Place(self._slot_name(c), "slot", *lay.center(c), cells))
 
     def _free_links(self):
         """Free mode: a shuttle moves between any two neighbouring slots, both ways, except back from a
@@ -446,11 +483,14 @@ class RouteGraph:
         left anywhere): against it a move is planned ``AGAINST_FACTOR`` slower, so that a shuttle waiting on
         a lane cannot wall a corner of the table off. A dock or a queue place is entered from any free
         neighbour (``allowed`` keeps out the shuttles not visiting its station)."""
-        lay = self.layout
-        single = {}
+        lay = self.routing
+        single = {}                         # routing slot: the place that is exactly it
         for p in self.places.values():
-            if p.kind != "spot" and len(p.cells) == 1:
-                single[next(iter(p.cells))] = p.name
+            if p.kind == "spot":
+                continue
+            c = lay.cell_at(p.x, p.y)
+            if c is not None and p.cells == self._fine_of(c):
+                single[c] = p.name
         for c, a in single.items():
             pa = self.places[a]
             for d in lay.adjacency[c]:
@@ -542,10 +582,10 @@ class RouteGraph:
         arrows = {(1, 0): ">", (-1, 0): "<", (0, 1): "^", (0, -1): "v"}
         for p in self.places.values():
             if p.kind == "lane":
-                (c,) = p.cells
                 outs = {(round(e.direction[0]), round(e.direction[1])) for e in self.out[p.name]
                         if self.places[e.to].kind == "lane" and not e.against}
-                marks[c] = arrows.get(next(iter(outs)), "+") if len(outs) == 1 else "+"
+                for c in p.cells:
+                    marks[c] = arrows.get(next(iter(outs)), "+") if len(outs) == 1 else "+"
         for p in self.places.values():
             for c in p.cells:
                 if p.kind == "dock":
@@ -1513,7 +1553,7 @@ class Executor:
             run2.append(m)
             k += 1
         a, c, b = g.places[run[0].frm], g.places[run[-1].to], g.places[run2[-1].to]
-        radius = lay.pitch / 4
+        radius = lay.xbot_size / 4
         if radius > min(math.dist((a.x, a.y), (c.x, c.y)), math.dist((c.x, c.y), (b.x, b.y))) / 2:
             return None
         path = RoundedPath((a.x, a.y), (c.x, c.y), (b.x, b.y), radius)
