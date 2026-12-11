@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full: a shuttle may turn on any flyway's centre or where four flyways meet, but a turn whose square holds another station's dock or queue is planned 2 s longer, so the planner turns there only where it clearly pays. The Infeed takes its shuttles turned 90 degrees, as the fillers (every vial's first station) want them: a shuttle turns on its empty way home, not with a vial on board.",
+  "comment": "A variant of sim-full: a shuttle may turn on any flyway's centre or where four flyways meet, but a turn whose square holds another station's dock or queue is planned 2 s longer, so the planner turns there only where it clearly pays. The Infeed takes its shuttles turned 90 degrees, as Filling (every vial's first station) wants them: a shuttle turns on its empty way home, not with a vial on board.",
   "table": {
     "cols": 4,
     "rows": 3,
@@ -115,7 +115,7 @@
         ]
       ]
     },
-    "Filling2": {
+    "Stoppering2": {
       "dock": [
         60,
         660,

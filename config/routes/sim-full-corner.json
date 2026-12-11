@@ -13,7 +13,7 @@
   "stations": {
     "Infeed":     {"dock": [60, 60, null],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
     "Filling":    {"dock": [60, 360, 90],    "queue": []},
-    "Filling2":   {"dock": [60, 600, 90],    "queue": []},
+    "Stoppering2":   {"dock": [60, 600, 90],    "queue": []},
     "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
     "Capping":    {"dock": [600, 660, 0],    "queue": []},
     "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},

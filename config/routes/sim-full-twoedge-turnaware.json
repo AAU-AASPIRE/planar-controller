@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full: Inspection moved to the top edge (the top right corner's flyway, facing up like Stoppering and Capping), so the stations face two ways only (the fillers left, the top stations up): a vial turns twice, not three times. The right edge holds only the Outfeed's queue. A shuttle may turn on any flyway's centre or where four flyways meet; a turn that blocks another station is planned 2 s longer.",
+  "comment": "A variant of sim-full: Inspection moved to the top edge (the top right corner's flyway, facing up like Stoppering and Capping), so the stations face two ways only (Filling and Stoppering2 left, the top stations up): a vial turns twice, not three times. The right edge holds only the Outfeed's queue. A shuttle may turn on any flyway's centre or where four flyways meet; a turn that blocks another station is planned 2 s longer.",
   "table": {
     "cols": 4,
     "rows": 3,
@@ -115,7 +115,7 @@
         ]
       ]
     },
-    "Filling2": {
+    "Stoppering2": {
       "dock": [
         60,
         660,

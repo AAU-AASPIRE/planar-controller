@@ -1,5 +1,5 @@
 {
-  "comment": "sim-full-centred with the Infeed and the Outfeed at the bottom of their flyways and turned (the user, 4 Dec): the Infeed's dock in the bottom-left corner (60, 60), a shuttle facing the left edge on it (90, as at the fillers), its queue along the bottom behind it; the Outfeed's at the bottom right, facing the right edge (-90, as at Inspection). Everything else as sim-full-centred. A variant of sim-full with the modules' processing points as on the real modules: each module's dock centred on its flyway, at the table's edge (60 mm in), right in front of the flyway's centre, so a shuttle turns on the centre and moves straight in (and out). A dock so placed takes the whole edge of its flyway, so the fillers and Capping lose their queue places (their shuttles wait in the middle); Stoppering keeps one in the top left corner, Inspection two down the right edge. The Infeed and the Outfeed (the robots' points) as in sim-full.",
+  "comment": "sim-full-centred with the Infeed and the Outfeed at the bottom of their flyways and turned (the user, 4 Dec): the Infeed's dock in the bottom-left corner (60, 60), a shuttle facing the left edge on it (90, as at Filling and Stoppering2), its queue along the bottom behind it; the Outfeed's at the bottom right, facing the right edge (-90, as at Inspection). Everything else as sim-full-centred. A variant of sim-full with the modules' processing points as on the real modules: each module's dock centred on its flyway, at the table's edge (60 mm in), right in front of the flyway's centre, so a shuttle turns on the centre and moves straight in (and out). A dock so placed takes the whole edge of its flyway, so Filling, Stoppering2 and Capping lose their queue places (their shuttles wait in the middle); Stoppering keeps one in the top left corner, Inspection two down the right edge. The Infeed and the Outfeed (the robots' points) as in sim-full.",
   "variant": "docks centred on their flyways, the Infeed and Outfeed at the bottom, turned",
   "table": {"cols": 4, "rows": 3, "holes": []},
   "free": true,
@@ -10,7 +10,7 @@
   "stations": {
     "Infeed":     {"dock": [60, 60, 90],  "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
     "Filling":    {"dock": [60, 360, 90],    "queue": []},
-    "Filling2":   {"dock": [60, 600, 90],    "queue": []},
+    "Stoppering2":   {"dock": [60, 600, 90],    "queue": []},
     "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
     "Capping":    {"dock": [600, 660, 0],    "queue": []},
     "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
