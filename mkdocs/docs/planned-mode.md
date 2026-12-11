@@ -192,7 +192,7 @@ many units one after the other: a new plan is submitted each time a shuttle is b
 why (which shuttle is late at which station), and whose finish times it moved and by how much. The plans
 in the demo are fixed; no agents negotiate them yet.
 
-Each shuttle carries one unit through Infeed, a filler (alternately Filling and Filling2), Stoppering,
+Each shuttle carries one unit through Infeed, Filling, a stoppering station (alternately Stoppering and Stoppering2: the slowest step),
 Capping, Inspection and Outfeed, then goes back to the Infeed's queue. The demo plays the stations: each sends go
 after its step's time. It writes four figures: the route graph, the routes in (x, y, t) made alone and
 together, a timeline of each unit's stations (planned and as executed, with the re-plans), and each

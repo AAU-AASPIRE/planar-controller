@@ -216,7 +216,7 @@ def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_o
     """The modules' docks as on the real modules (sim-full-centred): centred on their flyway at the edge,
     right in front of its centre, so a shuttle turns on the centre and moves straight in and out."""
     g = _graph("sim-full-centred")
-    for name in ("Filling", "Filling2", "Stoppering", "Capping", "Inspection"):
+    for name in ("Filling", "Stoppering2", "Stoppering", "Capping", "Inspection"):
         dock = g.places[g.stations[name].dock]
         spot = [e.to for e in g.out[dock.name]]
         assert len(spot) == 1 and g.places[spot[0]].kind == "spot"
@@ -286,8 +286,8 @@ def test_of_the_visitors_standing_in_a_station_s_queue_the_front_one_gets_the_do
 
 
 def test_a_visitor_given_the_dock_with_no_route_gives_it_up_to_another_visitor():
-    """sim-full-corner, seen live: 1 on the Infeed's dock was given Filling2's dock (by priority), its only
-    way past Filling's dock (taken) through the slot where 2, also bound for Filling2, waited its turn:
+    """sim-full-corner, seen live: 1 on the Infeed's dock was given Stoppering2's dock (by priority), its only
+    way past Filling's dock (taken) through the slot where 2, also bound for Stoppering2, waited its turn:
     neither moved until 1's goal was given back blocked (15 s). Now 2 gets the dock and goes."""
     g = _graph("sim-full-corner")
     st, h = g.stations, math.pi / 2
@@ -298,7 +298,7 @@ def test_a_visitor_given_the_dock_with_no_route_gives_it_up_to_another_visitor()
     wt.priority = lambda x: x                                  # 1 first
     arrived = []
     for x in (1, 2):
-        assert wt.visit(x, [st["Filling2"].dock], lambda ok, error, _, x=x: arrived.append((x, ok))) == 0
+        assert wt.visit(x, [st["Stoppering2"].dock], lambda ok, error, _, x=x: arrived.append((x, ok))) == 0
     t = 0.0
     while not arrived and t < 20.0:
         t += 0.05

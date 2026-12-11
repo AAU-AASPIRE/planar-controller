@@ -18,7 +18,7 @@ LAB = Layout(cols=3, rows=4, holes=frozenset({(2, 3)}))
 # the lab's table as a layout of lanes only (the lane rules; the line's own layouts are free)
 SPEC = json.loads((ROOT / "tests" / "lab-lanes.json").read_text(encoding="utf-8"))
 STARTS = [(60, 180), (60, 60), (180, 60), (300, 60), (420, 60)]     # the Infeed's dock and queue
-FILLS = ["Filling", "Filling2", "Filling", "Filling2", "Filling"]
+STOPS = ["Stoppering", "Stoppering2", "Stoppering", "Stoppering2", "Stoppering"]   # two: the slowest step
 
 
 def graph(**changes):
@@ -27,8 +27,8 @@ def graph(**changes):
     return RouteGraph(LAB, spec)
 
 
-def vial(k, fill=None):
-    return [Visit("Infeed", 2.0), Visit(fill or FILLS[k], 8.0), Visit("Stoppering", 3.0), Visit("Capping", 3.0),
+def vial(k, stop=None):
+    return [Visit("Infeed", 2.0), Visit("Filling", 8.0), Visit(stop or STOPS[k], 16.0), Visit("Capping", 3.0),
             Visit("Inspection", 2.0), Visit("Outfeed", 2.0, hold=False)]
 
 
@@ -82,7 +82,7 @@ class Line:
 
 def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
     g = graph()
-    assert set(g.stations) == {"Infeed", "Filling", "Filling2", "Stoppering", "Capping", "Inspection", "Outfeed"}
+    assert set(g.stations) == {"Infeed", "Filling", "Stoppering2", "Stoppering", "Capping", "Inspection", "Outfeed"}
     assert g.stations["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3")
     spots = [p for p in g.places.values() if p.kind == "spot"]
     assert len(spots) == 2 and all(len(p.cells) == 4 for p in spots)           # a turn takes the whole flyway
@@ -93,7 +93,7 @@ def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
     # off the ring only by the stations' entries and exits, and the turn spots; the fillers side by side, a
     # flyway each
     assert {e.to for e in g.out["1,2"]} == {"1,3", "D:Filling", "T:360,360"}
-    assert {e.to for e in g.out["1,4"]} == {"1,5", "D:Filling2", "T:360,600"}
+    assert {e.to for e in g.out["1,4"]} == {"1,5", "D:Stoppering2", "T:360,600"}
     assert {e.to for e in g.out["1,5"]} == {"1,6", "Q:Stoppering:3", "T:360,600"}
 
 
@@ -203,7 +203,7 @@ def test_executed_on_the_simulated_table_by_dependencies_without_a_collision():
     assert line.table.replans == 1                       # as planned: no re-plan needed
     for xid in range(1, 6):
         assert [d for _, _, d in line.events(xid, "arrived")] == \
-            ["Infeed", FILLS[xid - 1], "Stoppering", "Capping", "Inspection", "Outfeed"]
+            ["Infeed", "Filling", STOPS[xid - 1], "Capping", "Inspection", "Outfeed"]
         # it left a station only after the product agent's go (the Outfeed: not held)
         gone = [t for t, _, _ in line.events(xid, "go")]
         left = [t for t, _, d in line.events(xid, "left") if d != "Outfeed"]
@@ -273,7 +273,7 @@ def test_unused_flyways_have_no_places_and_nothing_may_lie_in_them():
 
 def test_one_station_in_front_of_a_flyway():
     with pytest.raises(LineError, match=r"in front of flyway \(0, 1\), as Filling's: one station in front of a flyway"):
-        graph(stations={**SPEC["stations"], "Filling2": {"dock": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
+        graph(stations={**SPEC["stations"], "Stoppering2": {"dock": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
 
 
 def test_free_mode_any_neighbour_the_ring_its_way_and_every_station_from_every_other():
@@ -320,24 +320,24 @@ def test_fine_cells_change_nothing_where_every_place_is_on_the_slots():
 
 
 def test_fine_a_queue_place_on_the_half_line_between_two_docks():
-    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 480]]})
+    lay, spec = _corner_clear_turned(top={"fine": True}, Stoppering2={"queue": [[60, 480]]})
     g = RouteGraph(lay, spec)
-    q = g.places["Q:Filling2:1"]
+    q = g.places["Q:Stoppering2:1"]
     assert (q.x, q.y) == (0.06, 0.48) and len(q.cells) == 4
-    assert not q.cells & g.places["D:Filling"].cells and not q.cells & g.places["D:Filling2"].cells
+    assert not q.cells & g.places["D:Filling"].cells and not q.cells & g.places["D:Stoppering2"].cells
     links = {(e.frm, e.to) for edges in g.out.values() for e in edges}
-    assert ("Q:Filling2:1", "D:Filling2") in links and ("D:Filling", "Q:Filling2:1") in links
-    assert g.allowed("Q:Filling2:1", "Filling2") and not g.allowed("Q:Filling2:1", "Filling")
+    assert ("Q:Stoppering2:1", "D:Stoppering2") in links and ("D:Filling", "Q:Stoppering2:1") in links
+    assert g.allowed("Q:Stoppering2:1", "Stoppering2") and not g.allowed("Q:Stoppering2:1", "Filling")
     # without fine cells it is no slot's centre
     with pytest.raises(LineError, match=r"queue place \(60, 480\) mm is not a slot's centre"):
         RouteGraph(lay, {**spec, "fine": False})
 
 
 def test_fine_places_that_overlap_are_still_refused():
-    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 540]]})
-    with pytest.raises(LineError, match=r"is already D:Filling2's"):
+    lay, spec = _corner_clear_turned(top={"fine": True}, Stoppering2={"queue": [[60, 540]]})
+    with pytest.raises(LineError, match=r"is already D:Stoppering2's"):
         RouteGraph(lay, spec)
-    lay, spec = _corner_clear_turned(top={"fine": True}, Filling2={"queue": [[60, 450]]})
+    lay, spec = _corner_clear_turned(top={"fine": True}, Stoppering2={"queue": [[60, 450]]})
     with pytest.raises(LineError, match=r"not a slot's centre or a point of the 60 mm half lines"):
         RouteGraph(lay, spec)                       # 30 mm off: between the half lines
     lay, spec = _corner_clear_turned(top={"fine": True, "free": False})
@@ -380,7 +380,7 @@ def test_turns_where_four_flyways_meet_and_a_turn_that_blocks_a_station_costs_mo
 
 def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_without_a_search():
     """sim-full-centred-straight: Filling's dock is reached from its flyway's centre or along the edge from the
-    Infeed's or Filling2's dock; with shuttles standing on all three ways it is out of reach for good, which is
+    Infeed's or Stoppering2's dock; with shuttles standing on all three ways it is out of reach for good, which is
     seen without expanding a state (a search would expand its whole limit); with the centre's way open it is
     found."""
     from planar.planned import INF, Reservations, layout_of
@@ -390,7 +390,7 @@ def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_withou
     req = Request(9, 0, g.place_at(0.3, 0.3), 90.0, [], end="Filling")
     for open_way in (None, "2,3"):
         res = Reservations()
-        for k, place in enumerate(("2,3", "D:Infeed", "D:Filling2")):     # (2,3): on the centre's flyway
+        for k, place in enumerate(("2,3", "D:Infeed", "D:Stoppering2")):     # (2,3): on the centre's flyway
             if place != open_way:
                 res.add(k + 1, g.places[place if place != "2,3" else g.place_at(0.18, 0.42)].cells, 0.0, INF,
                         static=True)

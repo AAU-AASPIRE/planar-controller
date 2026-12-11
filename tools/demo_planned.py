@@ -1,15 +1,15 @@
 """Planned mode, shown: units' plans routed on the table in space and time, executed, plotted.
 
     python tools/demo_planned.py                          # the lab's table, the simulated driver
-    python tools/demo_planned.py --slow 1.8 --reroute 3   # fillers slower than booked; unit 3 scrapped at its filler
+    python tools/demo_planned.py --slow 1.3 --reroute 3   # stoppering slower than booked; unit 3 scrapped there
     python tools/demo_planned.py --driver pmc --table sim # Planar Motor's simulator (tools/pmc-sim.ps1 start)
     python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live
 
-Each shuttle carries one unit: Infeed, a filler (alternately Filling and Filling2, as the product agents
-would choose), Stoppering, Capping, Inspection, Outfeed, back to the Infeed's queue. --tour: every station instead,
+Each shuttle carries one unit: Infeed, Filling, a stoppering station (alternately Stoppering and Stoppering2,
+as the product agents would choose; the slowest step, so the line has two), Capping, Inspection, Outfeed, back to the Infeed's queue. --tour: every station instead,
 clockwise round the table from the Infeed. --rounds: that many units per shuttle, one after the other (a
 new plan submitted each time a shuttle is back in the Infeed's queue). The stations send go after their
-step's time (a filler: its booked time times --slow, give or take 10 %). --live: a window shows the run as
+step's time (a stoppering station: its booked time times --slow, give or take 10 %). --live: a window shows the run as
 it goes (the lanes in green, each shuttle with the route it still has to go in its colour, the stations'
 timeline, and the run's log), and --gif saves it. Writes into --out run-log.txt (each unit's plan and the
 times the table gave it, every re-plan: why, and whose times it moved) and:
@@ -53,16 +53,16 @@ TABLES = {name: _table(name) for name in ("lab", "sim", "sim-full")}
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK2, GRID, FLYWAY = "#191919", "#666666", "#d9d9d9", "#f2f2f2"
 LANE = "#008a17"           # the lanes in the live view
-FILLERS = ["Filling", "Filling2"]
-SHORT = {"Infeed": "In", "Filling": "Fill", "Filling2": "Fill2", "Stoppering": "Stop", "Capping": "Cap", "Inspection": "Insp",
+STOPPERS = ["Stoppering", "Stoppering2"]      # the slowest step, so two stations (since 11 Dec)
+SHORT = {"Infeed": "In", "Filling": "Fill", "Stoppering": "Stop", "Stoppering2": "Stop2", "Capping": "Cap", "Inspection": "Insp",
          "Outfeed": "Out"}
 
 
-TIMES = {"Infeed": 2.0, "Stoppering": 3.0, "Capping": 3.0, "Inspection": 2.0, "Outfeed": 2.0}
+TIMES = {"Infeed": 2.0, "Filling": 8.0, "Capping": 3.0, "Inspection": 2.0, "Outfeed": 2.0}
 
 
-def vial(k, fill_s, holds=True):
-    return [Visit("Infeed", 2.0), Visit(FILLERS[k % 2], fill_s), Visit("Stoppering", 3.0), Visit("Capping", 3.0),
+def vial(k, stop_s, holds=True):
+    return [Visit("Infeed", 2.0), Visit("Filling", 8.0), Visit(STOPPERS[k % 2], stop_s), Visit("Capping", 3.0),
             Visit("Inspection", 2.0), Visit("Outfeed", 2.0, hold=False)]
 
 
@@ -74,8 +74,8 @@ def clockwise(g):
     return sorted(g.stations, key=lambda n: (first - angle[n]) % (2 * math.pi))
 
 
-def tour(g, fill_s):
-    return [Visit(n, fill_s if n in FILLERS else TIMES.get(n, 3.0), hold=n != "Outfeed") for n in clockwise(g)]
+def tour(g, stop_s):
+    return [Visit(n, stop_s if n in STOPPERS else TIMES.get(n, 3.0), hold=n != "Outfeed") for n in clockwise(g)]
 
 
 # --- drawing -----------------------------------------------------------------------------------
@@ -208,9 +208,9 @@ def main():
     p.add_argument("--driver", choices=("sim", "pmc"), default="sim")
     p.add_argument("--pmc-ip", default="127.0.0.1")
     p.add_argument("--shuttles", type=int, default=5)
-    p.add_argument("--fill", type=float, default=8.0, help="the fillers' booked time, s")
-    p.add_argument("--slow", type=float, default=1.0, help="the fillers' actual time over the booked")
-    p.add_argument("--reroute", type=int, metavar="XID", help="scrap this unit at its filler: on to the Outfeed")
+    p.add_argument("--stop", type=float, default=16.0, help="the stoppering stations' booked time, s")
+    p.add_argument("--slow", type=float, default=1.0, help="the stoppering stations' actual time over the booked")
+    p.add_argument("--reroute", type=int, metavar="XID", help="scrap this unit at its stoppering station: on to the Outfeed")
     p.add_argument("--tour", action="store_true", help="every station, clockwise from the Infeed")
     p.add_argument("--rounds", type=int, default=1, help="units per shuttle, one after the other")
     p.add_argument("--live", action="store_true", help="show the run in a window as it goes")
@@ -220,7 +220,7 @@ def main():
     args = p.parse_args()
     layout, spec = TABLES[args.table]
     g = RouteGraph(layout, json.loads(spec.read_text(encoding="utf-8")))
-    args.recipe = (lambda k: tour(g, args.fill)) if args.tour else (lambda k: vial(k, args.fill))
+    args.recipe = (lambda k: tour(g, args.stop)) if args.tour else (lambda k: vial(k, args.stop))
     infeed = g.stations["Infeed"]
     starts = [xy(g, n) for n in (infeed.dock,) + infeed.queue][:args.shuttles]
     args.out.mkdir(parents=True, exist_ok=True)
@@ -312,11 +312,11 @@ def execute(args, g, driver, pmc, starts):
                 continue
             if s is None or s.kind != "dwell" or track.dwell_since is None or not s.visit.hold or track.go:
                 continue
-            slow = args.slow if s.visit.station in FILLERS else 1.0
+            slow = args.slow if s.visit.station in STOPPERS else 1.0
             took_s = need.setdefault(s.visit.id, s.visit.duration * slow * rng.uniform(0.9, 1.1))
-            if args.reroute == xids.get(xid) and s.visit.station in FILLERS and not rerouted and now - track.dwell_since > 2:
+            if args.reroute == xids.get(xid) and s.visit.station in STOPPERS and not rerouted and now - track.dwell_since > 2:
                 rerouted = True
-                print(f"{now:6.1f} s  unit {args.reroute}: its filling failed, scrapped: on to the Outfeed", flush=True)
+                print(f"{now:6.1f} s  unit {args.reroute}: its stoppering failed, scrapped: on to the Outfeed", flush=True)
                 table.reroute(xid, [Visit("Outfeed", 2.0, hold=False)], now)
                 replans.append(now)
                 continue
