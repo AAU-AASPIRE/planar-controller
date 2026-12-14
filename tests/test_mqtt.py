@@ -6,6 +6,7 @@ import pytest
 
 from harness import Cell, c
 from planar.statemachines import SkillState
+from harness import SIM
 from planar.mqtt_publisher import MqttPublisher, broker, state_of
 
 
@@ -36,6 +37,7 @@ def test_published_retained_when_it_changes_and_on_the_heartbeat():
     client = Client()
     publisher = MqttPublisher(cell.ctl, client, "aaspire/test/table", heartbeat=5.0, clock=lambda: now[0])
     assert publisher.tick()
+    assert client.sent[0] == ("aaspire/test/table/layout", {"columns": 4, "rows": 1, "flyway": 240.0, "holes": []}, True)
     topic, message, retain = client.sent[-1]
     assert (topic, retain) == ("aaspire/test/table", True)
     assert message["shuttles"][0]["x"] == 60.0 and "at" in message
@@ -48,7 +50,7 @@ def test_published_retained_when_it_changes_and_on_the_heartbeat():
     assert client.sent[-1][1]["shuttles"][0]["x"] == pytest.approx(180.0, abs=1.0)
     now[0] = 7.0
     assert publisher.tick()                          # the heartbeat, though nothing changed
-    assert len(client.sent) == 3
+    assert len(client.sent) == 4                     # the layout once, the state three times
 
 
 def test_the_brokers_address():
@@ -56,3 +58,16 @@ def test_the_brokers_address():
     assert broker("mosquitto") == ("mosquitto", 1883)
     with pytest.raises(ValueError):
         broker("http://example.org")
+
+
+def test_the_layout_with_its_holes_once_until_it_changes():
+    cell = Cell({1: (60, 60)}, layout=SIM)
+    client = Client()
+    publisher = MqttPublisher(cell.ctl, client, "t", clock=lambda: 0.0)
+    publisher.tick()
+    assert [topic for topic, _, _ in client.sent] == ["t"]   # the PMC not read yet: the state, no layout
+    cell.up()
+    publisher.tick()
+    publisher.tick()
+    layouts = [m for topic, m, _ in client.sent if topic == "t/layout"]
+    assert layouts == [{"columns": 4, "rows": 3, "flyway": 240.0, "holes": [[2, 1]]}]

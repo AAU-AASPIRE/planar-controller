@@ -5,6 +5,10 @@ for every shuttle, its pose (mm, degrees about Z, counter-clockwise), its module
 xbot's state. Sent when anything in it changed, at most every ``period`` seconds, and at least every
 ``heartbeat`` seconds, so a new subscriber has the latest at once and a silent table is told from a stopped
 publisher. Read-only: nothing is commanded over MQTT; the OPC UA server stays the controller's interface.
+
+The table's layout as the PMC reports it goes on ``<topic>/layout``, retained, when it is first known and
+whenever it changes (a Reset reads it again): its columns and rows of flyway positions, the flyway's side
+in mm, and the positions that hold no flyway (holes), as [column, row] from the base corner.
 """
 
 import asyncio
@@ -31,6 +35,15 @@ def state_of(ctl) -> dict:
     return {"table": {"name": ctl.table.name, "state": ctl.table.state.name.title()}, "shuttles": shuttles}
 
 
+def layout_of(ctl) -> dict | None:
+    """The table's layout as published; None before the PMC was read (the first Reset). With ``ctl.lock``."""
+    layout = ctl.coordinator.layout
+    if layout is None:
+        return None
+    return {"columns": layout.cols, "rows": layout.rows, "flyway": round(layout.flyway_size * 1000.0, 3),
+            "holes": sorted([c, r] for c, r in layout.holes)}
+
+
 def broker(url: str) -> tuple[str, int]:
     """``mqtt://host[:port]`` (or ``host[:port]``) as (host, port); 1883 by default."""
     parsed = urlparse(url if "://" in url else f"mqtt://{url}")
@@ -51,14 +64,19 @@ class MqttPublisher:
         self.clock = clock
         self._last = None
         self._sent = -math.inf
+        self._layout = None
 
-    def _read(self) -> dict:
+    def _read(self) -> tuple[dict, dict | None]:
         with self.ctl.lock:
-            return state_of(self.ctl)
+            return state_of(self.ctl), layout_of(self.ctl)
 
     def tick(self) -> bool:
-        """Publish if the state changed or the heartbeat is due; whether it published."""
-        state = self._read()
+        """Publish if the state changed or the heartbeat is due (and the layout when it changed); whether
+        the state was published."""
+        state, layout = self._read()
+        if layout is not None and layout != self._layout:
+            self._layout = layout
+            self.client.publish(f"{self.topic}/layout", json.dumps(layout, separators=(",", ":")), qos=1, retain=True)
         now = self.clock()
         if state == self._last and now - self._sent < self.heartbeat:
             return False
