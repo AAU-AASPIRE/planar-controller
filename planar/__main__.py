@@ -21,6 +21,7 @@ import os
 
 from .coordinator import DriverError
 from .modules import PlanarController
+from . import mqtt_publisher
 from .opcua_server import OpcUaServer
 from .pmc_driver import PmcDriver
 from .statemachines import ModuleState
@@ -44,6 +45,10 @@ def parse_args():
     p.add_argument("--blocked-timeout", type=float, default=float(os.environ.get("BLOCKED_TIMEOUT_S", 0) or 0))
     p.add_argument("--speed", type=float, default=float(os.environ.get("XBOT_SPEED", 0.5)))
     p.add_argument("--accel", type=float, default=float(os.environ.get("XBOT_ACCEL", 2.0)))
+    p.add_argument("--mqtt", metavar="mqtt://HOST[:PORT]", default=os.environ.get("MQTT_URL") or None,
+                   help="publish the table's live state (poses, states) to this MQTT broker, for dashboards")
+    p.add_argument("--mqtt-topic", default=os.environ.get("MQTT_TOPIC", "aaspire/lab/table"))
+    p.add_argument("--mqtt-period", type=float, default=float(os.environ.get("MQTT_PERIOD", 0.1)))
     p.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
     return p.parse_args()
 
@@ -99,6 +104,10 @@ async def main():
     ctl.start()
     try:
         tasks = [asyncio.create_task(server.run())]
+        if args.mqtt:
+            client = mqtt_publisher.connect(args.mqtt)
+            tasks.append(asyncio.create_task(
+                mqtt_publisher.MqttPublisher(ctl, client, args.mqtt_topic, args.mqtt_period).run()))
         if args.autostart:
             tasks.append(asyncio.create_task(autostart(ctl)))
         await asyncio.gather(*tasks)

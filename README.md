@@ -59,6 +59,7 @@ docker compose down              # stop
 | `DISPLACE_HELD` | `0` | `1`: the planner may push occupied shuttles that are not moving |
 | `BLOCKED_TIMEOUT_S` | `0` | seconds a move may wait without getting closer before it fails with Blocked (20); `0`: it waits until the way is free or it is stopped |
 | `XBOT_SPEED`, `XBOT_ACCEL` | `0.5`, `2.0` | m/s, m/s² |
+| `MQTT_URL`, `MQTT_TOPIC`, `MQTT_PERIOD` | empty, `aaspire/lab/table`, `0.1` | Publish the table's live state for dashboards: one retained JSON message (the table's state; each shuttle's pose in mm and degrees, its module's and its xbot's state) when it changes, at most every `MQTT_PERIOD` s and at least every 5 s, and the table's layout on `<topic>/layout`. Read-only; empty: not published |
 | `LOG_LEVEL` | `INFO` | |
 
 The container uses host networking (the PMC's auto search needs it, and the OPC UA port is this

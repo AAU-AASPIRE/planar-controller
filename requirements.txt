@@ -1,1 +1,2 @@
 asyncua>=1.1
+paho-mqtt>=2
