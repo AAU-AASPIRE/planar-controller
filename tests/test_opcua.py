@@ -23,18 +23,23 @@ def test_a_move_over_opc_ua():
     asyncio.run(_move_over_opc_ua())
 
 
-async def _move_over_opc_ua():
+def test_a_start_answers_when_its_run_has_ended_where_asked():
+    asyncio.run(_move_over_opc_ua(answer_when_done=True))
+
+
+async def _move_over_opc_ua(answer_when_done=False):
     sim = SimDriver(SIM, {1: (0.06, 0.06, 0.0), 2: (0.90, 0.66, 0.0)})
     ctl = PlanarController(sim, [1, 2])
     ctl.coordinator.on_tick.insert(0, lambda: sim.advance(time.monotonic()))
     endpoint = f"opc.tcp://127.0.0.1:{free_port()}/"
-    server = OpcUaServer(ctl, endpoint)
+    server = OpcUaServer(ctl, endpoint, answer_when_done=answer_when_done)
     await server.init()
     ctl.start()
     serving = asyncio.create_task(server.run())
     try:
         await asyncio.sleep(0.5)
-        async with Client(endpoint) as client:
+        # A Start that answers at the end holds the session for the move: the call and the watchdog wait for it.
+        async with Client(endpoint, timeout=30, watchdog_intervall=30) as client:
             ns = await client.get_namespace_index(NAMESPACE)
 
             async def path(*names):
@@ -70,9 +75,12 @@ async def _move_over_opc_ua():
             assert await call(skill, "Start", session, mm(780), mm(60), mm(0)) == (False, ErrorID.NOT_PERMITTED)
             assert await call(await path("PlanarShuttle1", "Occupation"), "Occupy", session) == (True, ErrorID.NONE)
             assert await wait(await path("PlanarShuttle1", "Occupation", "Occupied"), True)
+            assert await wait(await path("PlanarShuttle1", "Occupation", "OccupiedBy"), "6f1c2d3e-orchestrator")
             assert await call(skill, "Start", session, mm(600), mm(360), mm(0)) == (False, ErrorID.NOT_ON_TABLE)
 
             assert await call(skill, "Start", session, mm(780), mm(660), mm(90)) == (True, ErrorID.NONE)
+            if answer_when_done:        # the answer came when the xbot had arrived
+                assert await read("PlanarShuttle1", "Skills", "MoveToPosition", "Results", "X") == 780.0
             assert await wait(await path("PlanarShuttle1", "Skills", "MoveToPosition", "State"), int(SkillState.SUCCEEDED))
             assert await read("PlanarShuttle1", "Skills", "MoveToPosition", "Results", "X") == 780.0
             assert abs(await read("PlanarShuttle1", "Equipment", "Xbot", "Rz") - 90.0) < 0.1
@@ -80,6 +88,7 @@ async def _move_over_opc_ua():
             assert await wait(await path("PlanarShuttle1", "Skills", "MoveToPosition", "State"), int(SkillState.IDLE), 3)
 
             assert await call(await path("PlanarShuttle1", "Occupation"), "Release", session) == (True, ErrorID.NONE)
+            assert await wait(await path("PlanarShuttle1", "Occupation", "OccupiedBy"), "")
             assert not sim.collisions
     finally:
         serving.cancel()

@@ -1,7 +1,7 @@
 """
 The OPC UA interface, laid out like a generated module's (work.md, "A generated module"):
 
-  /Objects/<Module>/Occupation      Occupy(Session), Release(Session); Occupied
+  /Objects/<Module>/Occupation      Occupy(Session), Release(Session); Occupied, OccupiedBy
   /Objects/<Module>/Module          Reset, Start, Stop, Abort, Clear (Session); State, ErrorID
   /Objects/<Module>/Skills/<Skill>  Start(Session, <parameters>), Stop, Abort, Reset (Session);
                                     State, ErrorID, Parameters/<p>, Results/<r>
@@ -9,7 +9,10 @@ The OPC UA interface, laid out like a generated module's (work.md, "A generated 
                                     FlywaySize, Holes); a shuttle's Xbot: X, Y, Rz, XbotState
 
 Every method answers [Accepted, ErrorID] at once. A MoveToPosition that was accepted finishes
-when the xbot has arrived: its State turns Succeeded (3), or Failed (4) with an ErrorID.
+when the xbot has arrived: its State turns Succeeded (3), or Failed (4) with an ErrorID. With
+answer_when_done, a skill's Start that was accepted answers when its run has ended instead, as a
+generated module's does (the lab's synchronous skill call: the DMP calls an action and takes its
+answer): Accepted, and the run's ErrorID (0 when it succeeded).
 
 Method calls run the controller's code in a worker thread, so a plan being made never holds up
 the server. Variables are refreshed from the controller every 50 ms and written when they change,
@@ -20,8 +23,11 @@ the Succeeded of the run before.
 import asyncio
 import logging
 import math
+import time
 
 from asyncua import Server, ua
+
+from .statemachines import ErrorID, SkillState
 
 log = logging.getLogger(__name__)
 
@@ -46,8 +52,10 @@ ANSWER = [
 
 
 class OpcUaServer:
-    def __init__(self, controller, endpoint="opc.tcp://0.0.0.0:4840/", name="Planar table", namespace=NAMESPACE):
+    def __init__(self, controller, endpoint="opc.tcp://0.0.0.0:4840/", name="Planar table", namespace=NAMESPACE,
+                 answer_when_done=False):
         self.ctl = controller
+        self.answer_when_done = answer_when_done
         self.endpoint = endpoint
         self.name = name
         self.namespace = namespace
@@ -89,6 +97,7 @@ class OpcUaServer:
         await self._method(occupation, "Occupy", module.occupation.occupy, [SESSION])
         await self._method(occupation, "Release", module.occupation.release, [SESSION])
         await self._variable(occupation, "Occupied", lambda m=module: m.occupation.occupied, ua.VariantType.Boolean)
+        await self._variable(occupation, "OccupiedBy", lambda m=module: m.occupation.holder, ua.VariantType.String)
 
         control = await obj.add_object(idx, "Module")
         for command in ("Reset", "Start", "Stop", "Abort", "Clear"):
@@ -112,7 +121,15 @@ class OpcUaServer:
                               for p in skill.parameters]
 
         def start(session, *values):
-            return skill.start(session, dict(zip(names, (float(v) for v in values))))
+            accepted, error = skill.start(session, dict(zip(names, (float(v) for v in values))))
+            if not (accepted and self.answer_when_done):
+                return accepted, error
+            while True:                 # the run, until it has ended
+                with self.ctl.lock:
+                    state, error = skill.state, skill.error
+                if state in (SkillState.SUCCEEDED, SkillState.FAILED, SkillState.ABORTED, SkillState.IDLE):
+                    return True, 0 if state == SkillState.SUCCEEDED else (int(error) or int(ErrorID.INTERRUPTED))
+                time.sleep(0.05)
 
         await self._method(obj, "Start", start, inputs)
         await self._method(obj, "Stop", skill.stop, [SESSION])

@@ -6,6 +6,8 @@ Environment (each also an option, see --help):
   OPCUA_ENDPOINT  where the OPC UA server listens (opc.tcp://0.0.0.0:4840/)
   SHUTTLES        the xbot ids to offer as shuttles, e.g. "1,2,3" (empty: the ids the PMC knows)
   AUTOSTART       1 to Reset and Start the table when the controller starts
+  ANSWER_WHEN_DONE  1 to answer a skill's Start when its run has ended (a generated module's
+                  synchronous call, as the DMP calls it); otherwise at once
   DISPLACE_HELD   1 to let the planner push occupied shuttles that are not moving
   BLOCKED_TIMEOUT_S  seconds a move may wait without getting closer before it fails with
                   Blocked (20); 0 (the default): it waits until the way is free or it is stopped
@@ -37,6 +39,7 @@ def parse_args():
     p.add_argument("--endpoint", default=os.environ.get("OPCUA_ENDPOINT", "opc.tcp://0.0.0.0:4840/"))
     p.add_argument("--shuttles", default=os.environ.get("SHUTTLES", ""))
     p.add_argument("--autostart", action="store_true", default=_flag("AUTOSTART"))
+    p.add_argument("--answer-when-done", action="store_true", default=_flag("ANSWER_WHEN_DONE"))
     p.add_argument("--displace-held", action="store_true", default=_flag("DISPLACE_HELD"))
     p.add_argument("--blocked-timeout", type=float, default=float(os.environ.get("BLOCKED_TIMEOUT_S", 0) or 0))
     p.add_argument("--speed", type=float, default=float(os.environ.get("XBOT_SPEED", 0.5)))
@@ -91,7 +94,7 @@ async def main():
         shuttles = await detect(driver)
     ctl = PlanarController(driver, shuttles, displace_held=args.displace_held,
                            patience_s=args.blocked_timeout or None)
-    server = OpcUaServer(ctl, args.endpoint)
+    server = OpcUaServer(ctl, args.endpoint, answer_when_done=args.answer_when_done)
     await server.init()
     ctl.start()
     try:

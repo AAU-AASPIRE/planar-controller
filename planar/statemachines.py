@@ -92,6 +92,11 @@ class Occupation:
     def occupied(self):
         return self._holder is not None
 
+    @property
+    def holder(self):
+        """The session that holds it, "" when it is free."""
+        return self._holder or ""
+
     def holds(self, session):
         return bool(session) and session == self._holder
 
