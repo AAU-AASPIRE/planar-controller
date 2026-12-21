@@ -1,7 +1,7 @@
 """Publish the table's live state over MQTT, for dashboards (the production web UI's live view).
 
 One JSON message, retained, on ``<topic>`` (default ``aaspire/lab/table``): the table's PackML state and,
-for every shuttle, its pose (mm, degrees about Z, counter-clockwise), its module's PackML state and the
+for every shuttle, its pose (mm, degrees about Z, counter-clockwise), its module's PackML state and unit mode, the
 xbot's state. Sent when anything in it changed, at most every ``period`` seconds, and at least every
 ``heartbeat`` seconds, so a new subscriber has the latest at once and a silent table is told from a stopped
 publisher. Read-only: nothing is commanded over MQTT; the OPC UA server stays the controller's interface.
@@ -26,7 +26,7 @@ def state_of(ctl) -> dict:
     shuttles = []
     for xid, module in sorted(ctl.shuttles.items()):
         snap = ctl.coordinator.snapshot(xid)
-        entry = {"id": xid, "name": module.name, "state": module.state.name.title()}
+        entry = {"id": xid, "name": module.name, "state": module.state.name.title(), "mode": module.mode.name.title()}
         if snap is not None:  # the PMC not read yet (before the first Reset): no pose
             pose, xbot, detail = snap
             entry |= {"x": round(pose.x * 1000.0, 1), "y": round(pose.y * 1000.0, 1),

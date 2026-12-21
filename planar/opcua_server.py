@@ -2,7 +2,8 @@
 The OPC UA interface, laid out like a generated module's (work.md, "A generated module"):
 
   /Objects/<Module>/Occupation      Occupy(Session), Release(Session); Occupied, OccupiedBy
-  /Objects/<Module>/Module          Reset, Start, Stop, Abort, Clear (Session); State, ErrorID
+  /Objects/<Module>/Module          Reset, Start, Stop, Abort, Clear (Session), ChangeMode (Session,
+                                    Mode: 1 Production, 2 Maintenance); State, UnitMode, ErrorID
   /Objects/<Module>/Skills/<Skill>  Start(Session, <parameters>), Stop, Abort, Reset (Session);
                                     State, ErrorID, Parameters/<p>, Results/<r>
   /Objects/<Module>/Equipment/<Item>  the table's PMC: Connected and the layout (Columns, Rows,
@@ -45,6 +46,8 @@ def _argument(name, type_id, description=""):
 
 
 SESSION = _argument("Session", ua.ObjectIds.String, "The occupation's session ID (a UUID the client chose)")
+MODE = _argument("Mode", ua.ObjectIds.Int32, "The PackML unit mode: 1 Production, 2 Maintenance (Manual, 3, is "
+                                           "selected at the machine)")
 ANSWER = [
     _argument("Accepted", ua.ObjectIds.Boolean, "Whether the command was taken"),
     _argument("ErrorID", ua.ObjectIds.Int32, "Why not: 4 NotReady, 5 NotPermitted, 6 Busy, 8 OutOfRange, ..."),
@@ -102,7 +105,10 @@ class OpcUaServer:
         control = await obj.add_object(idx, "Module")
         for command in ("Reset", "Start", "Stop", "Abort", "Clear"):
             await self._method(control, command, lambda s, c=command, m=module: m.command(c, s), [SESSION])
+        await self._method(control, "ChangeMode", lambda s, mode, m=module: m.command("ChangeMode", s, mode),
+                           [SESSION, MODE])
         await self._variable(control, "State", lambda m=module: int(m.state), ua.VariantType.Int32)
+        await self._variable(control, "UnitMode", lambda m=module: int(m.mode), ua.VariantType.Int32)
         await self._variable(control, "ErrorID", lambda m=module: int(m.error), ua.VariantType.Int32)
 
         if module.skills:

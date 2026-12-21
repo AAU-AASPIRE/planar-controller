@@ -65,6 +65,12 @@ async def _move_over_opc_ua(answer_when_done=False):
             skill = await path("PlanarShuttle1", "Skills", "MoveToPosition")
             mm = lambda v: ua.Variant(float(v), ua.VariantType.Double)
 
+            shuttle = await path("PlanarShuttle1", "Module")
+            mode = lambda v: ua.Variant(v, ua.VariantType.Int32)
+            assert await read("PlanarShuttle1", "Module", "UnitMode") == 1                  # Production at power-up
+            assert await call(shuttle, "ChangeMode", session, mode(2)) == (True, ErrorID.NONE)
+            assert await wait(await path("PlanarShuttle1", "Module", "UnitMode"), 2)
+            assert await call(shuttle, "ChangeMode", session, mode(1)) == (True, ErrorID.NONE)
             assert await call(table, "Reset", session) == (True, ErrorID.NONE)
             assert await wait(await path("PlanarTable", "Module", "State"), int(ModuleState.IDLE))
             pmc = ("PlanarTable", "Equipment", "PMC")

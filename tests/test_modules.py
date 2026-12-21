@@ -138,3 +138,22 @@ def test_an_occupied_idle_xbot_is_not_pushed_a_free_one_is():
     cell.run(10)
     assert cell.sim.at(2, *[v / 1000 for v in c(4, 0)]), "pushed aside and brought back"
     assert not cell.sim.collisions
+
+
+def test_a_shuttle_changes_its_own_mode_only_while_waiting_and_never_to_manual():
+    from planar.statemachines import UnitMode
+    cell = Cell({1: c(0, 0), 2: c(2, 0)})
+    one, two = cell.s[1], cell.s[2]
+    assert one.mode == UnitMode.PRODUCTION
+    assert one.command("ChangeMode", "", 2) == (True, ErrorID.NONE)          # Stopped: taken
+    assert one.mode == UnitMode.MAINTENANCE and two.mode == UnitMode.PRODUCTION and cell.table.mode == UnitMode.PRODUCTION
+    assert one.command("ChangeMode", "", 3) == (False, ErrorID.NOT_PERMITTED)  # Manual: at the machine only
+    assert one.command("ChangeMode", "", 9) == (False, ErrorID.OUT_OF_RANGE)
+    cell.up()
+    assert one.mode == UnitMode.MAINTENANCE                                   # Reset and Start keep it
+    assert one.command("ChangeMode", "", 1) == (False, ErrorID.NOT_READY)     # Execute: refused
+    assert one.occupation.occupy("task-a") == (True, ErrorID.NONE)
+    one.abort()
+    assert one.command("ChangeMode", "task-b", 1) == (False, ErrorID.NOT_PERMITTED)  # another task's
+    assert one.command("ChangeMode", "task-a", 1) == (True, ErrorID.NONE)     # Aborted, by its occupant
+    assert one.mode == UnitMode.PRODUCTION

@@ -74,6 +74,19 @@ class ModuleState(IntEnum):
     RESETTING = 15
 
 
+class UnitMode(IntEnum):
+    """PackML unit modes (OMAC PackTags UnitModeCurrent): one per module, a shuttle's its own (D64 (6))."""
+    PRODUCTION = 1
+    MAINTENANCE = 2
+    MANUAL = 3
+
+
+# The states a module takes a mode change in: PackML's waiting states that hold no motion (D64 (5)).
+MODE_CHANGE_STATES = (ModuleState.STOPPED, ModuleState.IDLE, ModuleState.ABORTED)
+# The modes a client may command; one that relaxes safeguards (Manual) is selected at the machine (D64 (5)).
+COMMANDED_MODES = (UnitMode.PRODUCTION, UnitMode.MAINTENANCE)
+
+
 Answer = tuple[bool, ErrorID]
 OK: Answer = (True, ErrorID.NONE)
 
@@ -302,6 +315,10 @@ class Module:
     A module may have a parent (the table is the shuttles' parent): the parent's Stop and Abort
     reach every child, its Reset, Start and Clear the children in the matching state, and a
     child's skills run only while the parent is in Execute too.
+
+    Its unit mode (``UnitMode``, Production at power-up) is its own, not its parent's: ChangeMode
+    takes Production or Maintenance in Stopped, Idle or Aborted (D64 (5)). The mode gates nothing
+    here; the line plans by it (production claims a module in Production only).
     """
 
     def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None):
@@ -309,6 +326,7 @@ class Module:
         self._lock = lock
         self.clock = clock
         self.state = ModuleState.STOPPED
+        self.mode = UnitMode.PRODUCTION
         self.error = ErrorID.NONE
         self.occupation = Occupation(lock, on_change=self._occupation_changed)
         self.skills = {}
@@ -336,7 +354,7 @@ class Module:
     # --- OPC UA commands -----------------------------------------------------------------
     # Only the occupant may command an occupied module; Abort is always taken.
 
-    def command(self, name, session) -> Answer:
+    def command(self, name, session, *arguments) -> Answer:
         with self._lock:
             if name != "Abort" and self.occupation.occupied and not self.occupation.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
@@ -346,7 +364,8 @@ class Module:
                 "Stop": self.stop,
                 "Abort": self.abort,
                 "Clear": self.clear,
-            }[name]()
+                "ChangeMode": self.change_mode,
+            }[name](*arguments)
 
     def reset(self) -> Answer:
         with self._lock:
@@ -417,6 +436,22 @@ class Module:
                 if child.state == ModuleState.ABORTED:
                     child.clear()
             self._notify()
+            return OK
+
+    def change_mode(self, mode) -> Answer:
+        with self._lock:
+            try:
+                mode = UnitMode(int(mode))
+            except (TypeError, ValueError):
+                return refuse(ErrorID.OUT_OF_RANGE)
+            if mode not in COMMANDED_MODES:
+                return refuse(ErrorID.NOT_PERMITTED)
+            if self.state not in MODE_CHANGE_STATES:
+                return refuse(ErrorID.NOT_READY)
+            if mode != self.mode:
+                log.info("%s: mode %s -> %s", self.name, self.mode.name, mode.name)
+                self.mode = mode
+                self._notify()
             return OK
 
     def fail(self, error):

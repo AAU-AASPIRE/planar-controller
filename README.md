@@ -85,7 +85,7 @@ Namespace `urn:aau:smartproductionlab:planar`. Modules: `PlanarTable` and `Plana
 | Browse path below `/Objects/<Module>` | |
 | --- | --- |
 | `Occupation/Occupy(Session)`, `Release(Session)`, `Occupied` | the session is a UUID the client picks |
-| `Module/Reset`, `Start`, `Stop`, `Abort`, `Clear` `(Session)`; `State`, `ErrorID` | |
+| `Module/Reset`, `Start`, `Stop`, `Abort`, `Clear` `(Session)`, `ChangeMode` `(Session, Mode)`; `State`, `UnitMode`, `ErrorID` | |
 | `Skills/MoveToPosition/Start(Session, X, Y, Rz)`, `Stop`, `Abort`, `Reset` `(Session)` | shuttles only; mm and degrees |
 | `Skills/MoveToPosition/State`, `ErrorID`, `Parameters/X,Y,Rz`, `Results/X,Y,Rz` | results: where it ended |
 | `Equipment/Xbot/X`, `Y`, `Rz`, `XbotState` | shuttles: the live pose |
@@ -108,7 +108,14 @@ to the PMC, takes mastership and levitates the xbots; a shuttle's checks that it
 The table's Stop and Abort reach every shuttle, its Reset, Start and Clear the shuttles in the
 matching state, so one Reset and one Start of the table bring everything up. Only the occupant
 may command an occupied module; Abort is taken from anyone. A lost PMC connection aborts the
-table with ErrorID 27; Clear, Reset and Start bring it back.
+table with ErrorID 27; Clear, Reset and Start bring it back. Nothing starts by itself unless
+`AUTOSTART=1`: after a restart the line brings the table and shuttles up with its own commands.
+
+**Unit mode** (PackML numbers): every module has its own, a shuttle as well as the table, Production
+1 at power-up. `ChangeMode` takes Production 1 or Maintenance 2, in Stopped, Idle or Aborted only
+(else NotReady 4), and from the occupant only while occupied. Manual 3 is refused (NotPermitted 5):
+a mode that relaxes safeguards is selected at the machine, never commanded. The mode gates nothing
+in the controller; the line plans by it.
 
 **ErrorID.** A refused method answers `[False, ErrorID]`; a skill or procedure that fails shows
 its ErrorID in `ErrorID` next to its `State`.
