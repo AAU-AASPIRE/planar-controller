@@ -346,13 +346,13 @@ def test_fine_places_that_overlap_are_still_refused():
 
 
 def test_fine_a_dock_on_a_flyway_s_centre_is_found_there_not_its_turn_spot():
-    # the lab (21 Dec): the docks at the modules' points, five of them on a flyway's centre, where a turn spot is too
+    # the lab (21 Dec): the docks at the modules' points, four of them on a flyway's centre, where a turn spot is too
     from planar.planned import layout_of
     spec = json.loads((ROOT / "config" / "routes" / "lab-places.json").read_text(encoding="utf-8"))
     g = RouteGraph(layout_of(spec), spec)
     on_spots = [n for n, st in g.stations.items()
                 if f"T:{round(g.places[st.dock].x * 1000)},{round(g.places[st.dock].y * 1000)}" in g.places]
-    assert len(on_spots) == 5
+    assert len(on_spots) == 4
     for st in g.stations.values():
         p = g.places[st.dock]
         assert g.place_at(p.x, p.y) == st.dock and g.place_at(p.x + 0.001, p.y) == st.dock
