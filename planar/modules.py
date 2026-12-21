@@ -58,7 +58,7 @@ class MoveToPosition(SkillBody):
 
 class PlanarController:
     def __init__(self, driver, shuttle_ids, *, table_name="PlanarTable", shuttle_name="PlanarShuttle{}",
-                 clock=None, displace_held=False, **coordinator_options):
+                 clock=None, displace_held=False, cascade=True, **coordinator_options):
         self.lock = make_lock()
         kwargs = dict(coordinator_options)
         if clock is not None:
@@ -70,7 +70,7 @@ class PlanarController:
 
         self.table = Module(table_name, self.lock, clock,
                             resetting=Procedure(self._connect),
-                            aborting=self.coordinator.abort_all)
+                            aborting=self.coordinator.abort_all, cascade=cascade)
         self.shuttles = {}
         for xid in self.shuttle_ids:
             shuttle = Module(shuttle_name.format(xid), self.lock, clock,

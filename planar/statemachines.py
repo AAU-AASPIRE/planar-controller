@@ -313,15 +313,16 @@ class Module:
     The PackML state manager of one module, with its occupation and skills.
 
     A module may have a parent (the table is the shuttles' parent): the parent's Stop and Abort
-    reach every child, its Reset, Start and Clear the children in the matching state, and a
-    child's skills run only while the parent is in Execute too.
+    reach every child, and (``cascade``, the default) its Reset, Start and Clear the children in
+    the matching state; a child's skills run only while the parent is in Execute too. Without
+    cascade every child is commanded on its own: the line plans each module's commands (D64).
 
     Its unit mode (``UnitMode``, Production at power-up) is its own, not its parent's: ChangeMode
     takes Production or Maintenance in Stopped, Idle or Aborted (D64 (5)). The mode gates nothing
     here; the line plans by it (production claims a module in Production only).
     """
 
-    def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None):
+    def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None, cascade=True):
         self.name = name
         self._lock = lock
         self.clock = clock
@@ -331,6 +332,7 @@ class Module:
         self.occupation = Occupation(lock, on_change=self._occupation_changed)
         self.skills = {}
         self.children = []
+        self.cascade = cascade
         self.parent = parent
         if parent is not None:
             parent.children.append(self)
@@ -385,7 +387,7 @@ class Module:
                 return refuse(ErrorID.NOT_READY)
             self._set(ModuleState.STARTING)
             self._set(ModuleState.EXECUTE)
-            for child in self.children:
+            for child in self.children if self.cascade else ():
                 if child.state == ModuleState.IDLE:
                     child.start()
             self._notify()
@@ -432,7 +434,7 @@ class Module:
                 return refuse(ErrorID.NOT_READY)
             self._set(ModuleState.CLEARING)
             self._set(ModuleState.STOPPED)
-            for child in self.children:
+            for child in self.children if self.cascade else ():
                 if child.state == ModuleState.ABORTED:
                     child.clear()
             self._notify()
@@ -503,7 +505,7 @@ class Module:
             self._notify()
             return
         self._set(ModuleState.IDLE)
-        for child in self.children:
+        for child in self.children if self.cascade else ():
             if child.state == ModuleState.STOPPED:
                 child.reset()
         self._notify()

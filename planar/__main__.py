@@ -5,7 +5,10 @@ Environment (each also an option, see --help):
   PMC_IP          the PMC's address (empty: auto search)
   OPCUA_ENDPOINT  where the OPC UA server listens (opc.tcp://0.0.0.0:4840/)
   SHUTTLES        the xbot ids to offer as shuttles, e.g. "1,2,3" (empty: the ids the PMC knows)
-  AUTOSTART       1 to Reset and Start the table when the controller starts
+  AUTOSTART       1 to Reset and Start the table (and, without CASCADE, each shuttle) when the
+                  controller starts
+  CASCADE         0 to keep the table's Reset, Start and Clear from reaching the shuttles (each is
+                  then commanded on its own, as the line plans it, D64); 1 (the default) to pass them on
   ANSWER_WHEN_DONE  1 to answer a skill's Start when its run has ended (a generated module's
                   synchronous call, as the DMP calls it); otherwise at once
   DISPLACE_HELD   1 to let the planner push occupied shuttles that are not moving
@@ -40,6 +43,8 @@ def parse_args():
     p.add_argument("--endpoint", default=os.environ.get("OPCUA_ENDPOINT", "opc.tcp://0.0.0.0:4840/"))
     p.add_argument("--shuttles", default=os.environ.get("SHUTTLES", ""))
     p.add_argument("--autostart", action="store_true", default=_flag("AUTOSTART"))
+    p.add_argument("--no-cascade", dest="cascade", action="store_false",
+                   default=os.environ.get("CASCADE", "1").strip().lower() not in ("0", "false", "no", "off"))
     p.add_argument("--answer-when-done", action="store_true", default=_flag("ANSWER_WHEN_DONE"))
     p.add_argument("--displace-held", action="store_true", default=_flag("DISPLACE_HELD"))
     p.add_argument("--blocked-timeout", type=float, default=float(os.environ.get("BLOCKED_TIMEOUT_S", 0) or 0))
@@ -68,23 +73,32 @@ async def detect(driver):
 
 async def autostart(ctl, retry_s=10.0):
     """Reset and Start the table; while the PMC is not there yet (it may still be starting up),
-    try again every retry_s. It gives up only when someone else has commanded the table."""
+    try again every retry_s. It gives up only when someone else has commanded the table. Without
+    cascade, each shuttle after it."""
+    await _bring_up(ctl, ctl.table, retry_s)
+    if not ctl.table.cascade:
+        for shuttle in ctl.shuttles.values():
+            await _bring_up(ctl, shuttle, retry_s)
+
+
+async def _bring_up(ctl, module, retry_s):
+    """Reset and Start ``module``, as autostart does the table."""
     while True:
         with ctl.lock:
-            if ctl.table.state != ModuleState.STOPPED:
+            if module.state != ModuleState.STOPPED:
                 return
-            ctl.table.command("Reset", "")
+            module.command("Reset", "")
         while True:
             await asyncio.sleep(0.2)
             with ctl.lock:
-                state, error = ctl.table.state, ctl.table.error
+                state, error = module.state, module.error
                 if state == ModuleState.IDLE:
-                    ctl.table.command("Start", "")
+                    module.command("Start", "")
                     return
                 if state != ModuleState.RESETTING:
                     break
-        log.warning("autostart: the table did not reset (%s, %s); trying again in %.0f s",
-                    state.name, error.name, retry_s)
+        log.warning("autostart: %s did not reset (%s, %s); trying again in %.0f s",
+                    module.name, state.name, error.name, retry_s)
         await asyncio.sleep(retry_s)
 
 
@@ -97,7 +111,7 @@ async def main():
         shuttles = [int(x) for x in args.shuttles.replace(" ", "").split(",") if x]
     else:
         shuttles = await detect(driver)
-    ctl = PlanarController(driver, shuttles, displace_held=args.displace_held,
+    ctl = PlanarController(driver, shuttles, displace_held=args.displace_held, cascade=args.cascade,
                            patience_s=args.blocked_timeout or None)
     server = OpcUaServer(ctl, args.endpoint, answer_when_done=args.answer_when_done)
     await server.init()

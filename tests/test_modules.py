@@ -157,3 +157,30 @@ def test_a_shuttle_changes_its_own_mode_only_while_waiting_and_never_to_manual()
     assert one.command("ChangeMode", "task-b", 1) == (False, ErrorID.NOT_PERMITTED)  # another task's
     assert one.command("ChangeMode", "task-a", 1) == (True, ErrorID.NONE)     # Aborted, by its occupant
     assert one.mode == UnitMode.PRODUCTION
+
+
+def test_without_cascade_each_shuttle_is_brought_up_on_its_own_and_only_once_the_table_is():
+    cell = Cell({1: c(0, 0), 2: c(2, 0)})
+    cell.ctl = PlanarController(cell.sim, [1, 2], clock=lambda: cell.t, plan_timeout=0.3, cascade=False)
+    table, one, two = cell.ctl.table, cell.ctl.shuttles[1], cell.ctl.shuttles[2]
+    assert one.command("Reset", "") == (False, ErrorID.NOT_READY)            # the table is not up yet
+    assert table.command("Reset", "") == (True, ErrorID.NONE)
+    for _ in range(100):
+        cell.t += 0.02
+        cell.sim.advance(cell.t)
+        cell.ctl.coordinator.tick(cell.t)
+    assert table.state == ModuleState.IDLE and one.state == two.state == ModuleState.STOPPED
+    assert one.command("Reset", "") == (True, ErrorID.NONE)                  # parent Idle: taken
+    for _ in range(100):
+        cell.t += 0.02
+        cell.sim.advance(cell.t)
+        cell.ctl.coordinator.tick(cell.t)
+    assert one.state == ModuleState.IDLE
+    assert one.command("Start", "") == (False, ErrorID.NOT_READY)            # parent not in Execute
+    assert table.command("Start", "") == (True, ErrorID.NONE)
+    assert one.state == ModuleState.IDLE and two.state == ModuleState.STOPPED
+    assert one.command("Start", "") == (True, ErrorID.NONE) and one.state == ModuleState.EXECUTE
+    table.abort()                                                            # Abort still reaches every one
+    assert one.state == two.state == ModuleState.ABORTED
+    assert table.command("Clear", "") == (True, ErrorID.NONE)
+    assert table.state == ModuleState.STOPPED and one.state == ModuleState.ABORTED

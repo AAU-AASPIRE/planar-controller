@@ -56,6 +56,7 @@ docker compose down              # stop
 | `OPCUA_PORT` | `4840` | the server is `opc.tcp://<this machine>:<port>/` |
 | `SHUTTLES` | the ids the PMC knows | e.g. `1,2,3` |
 | `AUTOSTART` | `0` | `1`: Reset and Start the table at start-up, and keep trying while the PMC is not there yet |
+| `CASCADE` | `1` | `0`: the table's Reset, Start and Clear do not reach the shuttles; each is commanded on its own, as the line plans it (Stop and Abort always reach them) |
 | `DISPLACE_HELD` | `0` | `1`: the planner may push occupied shuttles that are not moving |
 | `BLOCKED_TIMEOUT_S` | `0` | seconds a move may wait without getting closer before it fails with Blocked (20); `0`: it waits until the way is free or it is stopped |
 | `XBOT_SPEED`, `XBOT_ACCEL` | `0.5`, `2.0` | m/s, m/s² |
@@ -106,7 +107,8 @@ parameters are in range (8), then the PMC, the xbot and the target (21, 25 to 29
 Stop → Stopping 7 → Stopped; Abort → Aborted 9 -Clear-> Stopped. The table's Resetting connects
 to the PMC, takes mastership and levitates the xbots; a shuttle's checks that its xbot is there.
 The table's Stop and Abort reach every shuttle, its Reset, Start and Clear the shuttles in the
-matching state, so one Reset and one Start of the table bring everything up. Only the occupant
+matching state, so one Reset and one Start of the table bring everything up (unless `CASCADE=0`:
+then a shuttle's Reset needs the table Idle or in Execute, its Start the table in Execute). Only the occupant
 may command an occupied module; Abort is taken from anyone. A lost PMC connection aborts the
 table with ErrorID 27; Clear, Reset and Start bring it back. Nothing starts by itself unless
 `AUTOSTART=1`: after a restart the line brings the table and shuttles up with its own commands.
