@@ -302,7 +302,10 @@ class RouteGraph:
             if place.kind != "spot" and c in self._owner:
                 raise LineError(f"{place.name}: slot {c} is already {self._owner[c]}'s")
         self.places[place.name] = place
-        self._by_xy[self._xy_key(place.x, place.y)] = place.name
+        key = self._xy_key(place.x, place.y)
+        # a turn spot on a dock or queue place (a flyway's centre, fine): the point is the dock's, not the spot's
+        if place.kind != "spot" or key not in self._by_xy:
+            self._by_xy[key] = place.name
         if place.kind != "spot":
             for c in place.cells:
                 self._owner[c] = place.name
