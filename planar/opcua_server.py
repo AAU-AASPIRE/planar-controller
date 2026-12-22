@@ -249,10 +249,10 @@ class OpcUaServer:
         await self._variable(parent, "Acceleration", lambda: float(self.ctl.coordinator.accel), ua.VariantType.Double)
         await self._method(parent, "SetSpeed", *_set_speed(self.ctl, None))
 
-        # free or line (MODE); in line mode the layout's JSON as it was read (LINE_LAYOUT, read
+        # free or line (MODE, or with auto the layout); the layout's JSON as it was read (LINE_LAYOUT, read
         # again at every Reset), and why the last Reset did not take it as it is now (empty: it did).
         coordinator = self.ctl.coordinator
-        await self._variable(parent, "Mode", lambda: "line" if coordinator.line_spec else "free",
+        await self._variable(parent, "Mode", lambda: "line" if coordinator.line_spec and coordinator.line_spec.lanes else "free",
                              ua.VariantType.String)
         await self._variable(parent, "LineLayout", lambda: coordinator.line_spec.text if coordinator.line_spec else "",
                              ua.VariantType.String)

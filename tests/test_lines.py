@@ -11,7 +11,7 @@ import pytest
 
 from planar.coordinator import Coordinator, Pose
 from planar.layout import Layout
-from planar.lines import LineError, Lines, load, parse
+from planar.lines import LineError, Lines, for_mode, load, parse
 from planar.sim_driver import SimDriver
 from planar.statemachines import ErrorID
 
@@ -89,7 +89,8 @@ class Harness:
 @pytest.mark.parametrize("layout, message", [
     ("[1, 2]", "a JSON object"),
     ("{lanes: []}", "not JSON"),
-    ({"lanes": []}, "at least one lane"),
+    ({"lanes": {}}, "a list of lanes"),
+    ({"turnSpots": [[120, 120]]}, "only with lanes"),
     ({"lanes": [{"points": [[60, 60], [180, 60]]}], "stations": []}, "unknown stations"),
     ({"lanes": [{"points": [[60, 60]]}]}, "at least 2"),
     ({"lanes": [{"points": [[60, 60], ["180", 60]]}]}, r"not an \[x, y\] point"),
@@ -149,7 +150,7 @@ def test_a_layout_is_read_from_an_aas_planar_routing_collection():
 
 @pytest.mark.parametrize("value, message", [
     ({"Lanes": [], "Stations": []}, "PlanarRouting: unknown Stations"),
-    ({"Lanes": []}, "at least one lane"),
+    ({"Lanes": "loop"}, "a list of lanes"),
     ({"Lanes": [{"Points": [{"X": "60", "Y": "60"}, {"X": "a", "Y": "60"}]}]}, "'a' is not a number"),
     ({"Lanes": [{"Points": [{"X": "60", "Y": "60"}, [180, 60]]}]}, "not a point with X and Y"),
     ({"Lanes": [{"Points": [{"X": "60", "Y": "60"}, {"X": "180", "Y": "60"}], "OneWay": "yes"}]}, "oneWay is true or false"),
@@ -423,3 +424,47 @@ def test_traffic_on_the_loop_finishes_without_deadlock(n, seed):
     t, done, collisions, off_lanes = _traffic(n, seed)
     assert done, f"not done in {t:.0f} s"
     assert collisions == 0 and not off_lanes
+
+
+WAITING = {"idleArea": [[300, 60], [420, 60], [420, 180], [300, 180]]}
+
+
+def test_a_layout_without_lanes_is_free_mode_with_its_idle_area():
+    """Verify free shuttles queue in a drawn idle area while travel stays unconstrained."""
+    h = Harness({1: (7, 5), 2: (0, 5), 3: (7, 0)}, layout=WAITING)
+    assert h.coord.lines is None and h.coord.graph == h.coord.layout.adjacency
+    assert h.coord.queue == [(2, 0), (3, 0), (3, 1), (2, 1)]
+    assert h.run(60, lambda: h.coord.queue_order() == h.coord.queue_order()[:3] and len(h.coord.queue_order()) == 3)
+    assert {a.cell for a in h.coord.agents.values()} == {(2, 0), (3, 0), (3, 1)}
+    assert not h.sim.collisions
+
+
+def test_an_idle_area_that_does_not_fit_fails_the_connect_without_lanes_too():
+    """Verify a bad idle area is refused in free mode."""
+    sim = SimDriver(TABLE, {1: (*c(0, 0), 0.0)})
+    for area, why in (([[60, 60], [180, 180]], "not along a row"), ([[60, 60], [180, 60], [60, 60]], "a slot twice")):
+        coord = Coordinator(sim, threading.RLock(), line_spec=parse(json.dumps({"idleArea": area})))
+        assert coord.connect() == ErrorID.LINE_LAYOUT_INVALID and why in coord.line_problem
+
+
+def test_the_mode_says_what_of_the_layout_is_used():
+    """Verify line needs lanes, free drops them, auto follows the layout."""
+    both, waiting = parse(json.dumps(LOOP)), parse(json.dumps(WAITING))
+    assert for_mode(both, "auto") == for_mode(both, "line") == both and for_mode(waiting, "auto") == waiting
+    free = for_mode(both, "free")
+    assert free.lanes == free.turn_spots == () and free.idle_area == both.idle_area
+    with pytest.raises(LineError, match="MODE=line needs at least one lane"):
+        for_mode(waiting, "line")
+
+
+def test_a_reset_takes_lanes_drawn_or_removed_since():
+    """Verify the layout alone switches between line and free mode at a Reset."""
+    sim = SimDriver(TABLE, {1: (*c(0, 1), 0.0)})
+    read = {"layout": WAITING}
+    source = lambda: parse(json.dumps(read["layout"]))
+    coord = Coordinator(sim, threading.RLock(), line_spec=source(), line_source=source)
+    assert coord.connect() == ErrorID.NONE and coord.lines is None and len(coord.queue) == 4
+    read["layout"] = LOOP
+    assert coord.connect() == ErrorID.NONE and coord.lines is not None
+    read["layout"] = {"Lanes": [], "TurnSpots": [], "IdleArea": []}  # emptied in the AAS: free, wait where they were
+    assert coord.connect() == ErrorID.NONE and coord.lines is None and coord.queue == []

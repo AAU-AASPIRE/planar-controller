@@ -42,7 +42,7 @@ cd planar-controller
 | `--shuttles LIST` | the xbot ids to offer, e.g. `1,2,3` (empty: the ones the PMC knows) |
 | `--loading-station X,Y` | in mm: free xbots queue up there, and a Reset sends them there (`LOADING_STATION`) |
 | `--idle-rz DEG` | a multiple of 90: free xbots are turned to it, and a Reset turns them all (`IDLE_RZ`) |
-| `--mode free\|line`, `--line-layout FILE\|URL` | anywhere on the table, or only on the lanes of a line layout (`MODE`, `LINE_LAYOUT`; see [Line mode](#line-mode)) |
+| `--mode free\|line\|auto`, `--line-layout FILE\|URL` | anywhere on the table, only on the lanes of a line layout, or as the layout says (`MODE`, `LINE_LAYOUT`; see [Line mode](#line-mode)) |
 | `--autostart` / `--no-autostart` | Reset and Start the table when the controller starts, or leave it Stopped (the default) |
 | `--dir DIR` | where to clone it when not run from a clone (`~/planar-controller`) |
 | `--branch NAME` | the branch to install (`main`) |
@@ -73,8 +73,8 @@ docker compose down              # stop
 | `BLOCKED_TIMEOUT_S` | `0` | seconds a move may wait without getting closer before it fails with Blocked (20); `0`: it waits until the way is free or it is stopped |
 | `LOADING_STATION` | empty | `X,Y` in mm, e.g. `60,180`: the xbots nobody holds queue up there, and the table's Reset sends them there (see below); empty: an xbot nobody holds stays where it was |
 | `IDLE_RZ` | empty | degrees, a multiple of 90, e.g. `0`: the xbots nobody holds are turned to it, and the table's Reset turns every shuttle to it; empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA |
-| `MODE` | `free` | `free`: the xbots may travel anywhere on the table; `line`: only on the lanes of `LINE_LAYOUT` (see [Line mode](#line-mode)) |
-| `LINE_LAYOUT` | empty | line mode: the layout, a file in `config/` (e.g. `config/line-layout.json`) or an `http(s)://` URL to fetch it from at start-up |
+| `MODE` | `free` | `free`: the xbots may travel anywhere on the table; `line`: only on the lanes of `LINE_LAYOUT` (see [Line mode](#line-mode)); `auto`: `line` if the layout has lanes, else `free` |
+| `LINE_LAYOUT` | empty | the layout (lanes, an idle area, or both; in free mode only its idle area is used), a file in `config/` (e.g. `config/line-layout.json`) or an `http(s)://` URL to fetch it from at start-up |
 | `ZONES` | empty | zones of the table to switch off for putting xbots on or taking them off, or to slow down in: a file in `config/` (see `config/zones.example.json`) or URL (see [Zones](#zones)) |
 | `XBOT_SPEED`, `XBOT_ACCEL`, `XBOT_JERK` | `0.5`, `2.0`, empty | m/s and m/s² every xbot moves at, or slower (see [Speed](#speed); `PlanarTable/Equipment/SetSpeed` changes them over OPC UA), and m/s³ (empty: the PMC's) |
 | `MQTT_URL`, `MQTT_TOPIC`, `MQTT_PERIOD` | empty, `aaspire/lab/table`, `0.1` | Publish the table's live state for dashboards: one retained JSON message (the table's state; each shuttle's pose in mm and degrees, its module's and its xbot's state) when it changes, at most every `MQTT_PERIOD` s and at least every 5 s, and the table's layout on `<topic>/layout`. Read-only; empty: not published |
@@ -430,6 +430,9 @@ I>>+>>^#     #        a slot of no lane
   turn spot nearest to it along the lanes and, while another turns there, waits behind it rather
   than drive on to another. None: any flyway centre, whichever is free. A target turned off the
   axes is still turned on its own spot.
+- **Without lanes**: a layout may hold only an `idleArea`. With `MODE=auto` (or `free`) the xbots then travel
+  anywhere, and the free ones queue in the idle area, out of the others' way. With `MODE=auto` lanes drawn or
+  removed later switch between line and free mode at the table's next Reset.
 - **idleArea**: a line like a lane's: the loading queue in order, its first point the loading
   position (`LOADING_STATION` is not used). The xbots nobody holds wait there, reached and left
   like a target off the lanes. Without it, an idle xbot goes back to where it was. Give it a slot

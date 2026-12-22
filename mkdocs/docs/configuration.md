@@ -18,8 +18,8 @@ variable.
 | `BLOCKED_TIMEOUT_S` | `--blocked-timeout` | `0` | Seconds a move may go without any motion arriving before it fails with Blocked (20). `0`: it waits until the way is free, or until it is stopped. |
 | `LOADING_STATION` | `--loading-station` | empty | `X,Y` in mm, e.g. `60,180`. The free xbots queue up on the slots nearest to it, the first one on it, and the table's Reset sends them there. Empty: a free xbot stays where it was. See [the loading queue](planner.md#the-loading-queue). |
 | `IDLE_RZ` | `--idle-rz` | empty | Degrees, a multiple of 90, e.g. `0`. The free xbots are turned to it, and the table's Reset turns every shuttle to it. Empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA. |
-| `MODE` | `--mode` | `free` | `free`: the xbots may travel anywhere on the table. `line`: only on the lanes of `LINE_LAYOUT`. See [Line mode](line-mode.md). |
-| `LINE_LAYOUT` | `--line-layout` | empty | Line mode: the layout, a JSON file (in Docker, a file in `config/`) or an `http(s)://` URL, e.g. the `$value` of a `PlanarRouting` collection in an AAS. Read again at every Reset of the table. |
+| `MODE` | `--mode` | `free` | `free`: the xbots may travel anywhere on the table. `line`: only on the lanes of `LINE_LAYOUT`. `auto`: `line` if the layout has lanes, else `free`. See [Line mode](line-mode.md). |
+| `LINE_LAYOUT` | `--line-layout` | empty | The layout: lanes, an idle area, or both (free mode uses only the idle area), a JSON file (in Docker, a file in `config/`) or an `http(s)://` URL, e.g. the `$value` of a `PlanarRouting` collection in an AAS. Read again at every Reset of the table. |
 | `PLANNER` | `--planner` | `classic` | `classic`: existing coordinator; `blended`: experimental rounded XY corners in free mode. Restart to switch. See [blended execution](planner.md#experimental-blended-execution). |
 | `ZONES` | `--zones` | empty | Zones of the table: a JSON file or URL. See [Zones](zones.md). |
 | `XBOT_SPEED` | `--speed` | `0.5` | m/s: every xbot's speed, at most. `PlanarTable/Equipment/SetSpeed` changes it while the controller runs. See [Speed and payload](speed-and-payload.md). |
@@ -39,7 +39,7 @@ python -m planar: error: argument --speed: not a number above 0: '0'
 python -m planar: error: argument --shuttles: not xbot ids like 1,2,3: '1,a'
 python -m planar: error: argument --idle-rz: not a multiple of 90 degrees: '45'
 MODE=line needs LINE_LAYOUT (a JSON file or URL)
-LINE_LAYOUT config/my-line.json: lanes: a list of at least one lane
+LINE_LAYOUT config/my-line.json: lanes: MODE=line needs at least one lane (MODE=auto takes a layout without)
 ZONES config/zones.json: zones[0] (Service): speed must be more than 0 and at most 1
 OPC UA endpoint opc.tcp://0.0.0.0:4840/: its port is in use by another program (...)
 ```
@@ -49,7 +49,7 @@ It waits rather than stops in two cases, since the other side may still be start
 - **`SHUTTLES` empty, the PMC not reachable**: it asks the PMC for its xbots every 5 s.
 - **`LINE_LAYOUT` a URL that cannot be reached**: it tries again every 10 s.
 
-With `LINE_LAYOUT` set but `MODE=free`, it warns that the lanes are not used.
+With `LINE_LAYOUT` set but `MODE=free`, only the layout's idle area is used.
 
 ## What can change while it runs
 

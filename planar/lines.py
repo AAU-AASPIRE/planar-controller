@@ -4,7 +4,7 @@ import json
 import math
 import urllib.request
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .layout import steps_from
 
@@ -28,7 +28,9 @@ class Lane:
 
 @dataclass(frozen=True)
 class LineSpec:
-    """The layout as given, before it is put on a table."""
+    """The layout as given, before it is put on a table. With lanes: line mode. Without: free mode, the free
+    xbots waiting in the idle area if it has one.
+    """
     lanes: tuple
     turn_spots: tuple  # ((x, y), ...) in m
     idle_area: tuple   # ((x, y), ...) in m
@@ -61,12 +63,14 @@ def parse(text):
         raise LineError(f"the line layout is not JSON: {e}") from None
     if not isinstance(data, dict):
         raise LineError("the line layout must be a JSON object with lanes, turnSpots and idleArea")
-    if "Lanes" in data:
+    if data.keys() & {"Lanes", "TurnSpots", "IdleArea"}:
         data = _from_aas(data)
     _known(data, {"lanes", "turnSpots", "idleArea"}, "the line layout")
-    lanes = data.get("lanes")
-    if not isinstance(lanes, list) or not lanes:
-        raise LineError("lanes: a list of at least one lane")
+    lanes = data.get("lanes", [])
+    if not isinstance(lanes, list):
+        raise LineError("lanes: a list of lanes (none: free mode)")
+    if data.get("turnSpots") and not lanes:
+        raise LineError("turnSpots: only with lanes; without them the xbots turn on any flyway centre")
     out = []
     for k, lane in enumerate(lanes):
         if not isinstance(lane, dict):
@@ -111,7 +115,7 @@ def _from_aas(data):
             out.append([number(p["X"], what), number(p["Y"], what)])
         return out
 
-    lanes = data.get("Lanes")
+    lanes = data.get("Lanes") or []  # an empty list may come without a value
     if not isinstance(lanes, list):
         raise LineError("Lanes: a list of lanes")
     out = []
@@ -148,6 +152,53 @@ def _points(value, what, minimum):
     return tuple(out)
 
 
+def for_mode(spec, mode):
+    """The layout as MODE takes it: line needs lanes, free leaves them out, auto goes by the layout."""
+    if mode == "line" and not spec.lanes:
+        raise LineError("lanes: MODE=line needs at least one lane (MODE=auto takes a layout without)")
+    if mode == "free":
+        return replace(spec, lanes=(), turn_spots=())
+    return spec
+
+
+def _mm(layout, cell):
+    """Format a cell centre in millimetres for error messages."""
+    x, y = layout.center(cell)
+    return f"({x * 1000:.0f}, {y * 1000:.0f}) mm"
+
+
+def _cell(layout, point, what):
+    """Resolve a point to a usable slot centre or raise LineError."""
+    cell = layout.cell_at(*point)
+    if cell is None:
+        raise LineError(f"{what}: ({point[0] * 1000:g}, {point[1] * 1000:g}) mm is not a slot centre on the table")
+    return cell
+
+
+def _trace(layout, points, what):
+    """The slots a line passes, in order."""
+    cells = [_cell(layout, points[0], what)]
+    for point in points[1:]:
+        a, b = cells[-1], _cell(layout, point, what)
+        if a[0] != b[0] and a[1] != b[1]:
+            raise LineError(f"{what}: from {_mm(layout, a)} to {_mm(layout, b)} is not along a row or a column")
+        step = ((b[0] > a[0]) - (b[0] < a[0]), (b[1] > a[1]) - (b[1] < a[1]))
+        while cells[-1] != b:
+            c = (cells[-1][0] + step[0], cells[-1][1] + step[1])
+            if c not in layout.cells:
+                raise LineError(f"{what}: crosses a hole at {_mm(layout, c)}")
+            cells.append(c)
+    return cells
+
+
+def idle_slots(spec, layout):
+    """The idle area's slots on this table, in queue order; LineError if it does not fit."""
+    cells = _trace(layout, spec.idle_area, "idleArea") if spec.idle_area else []
+    if len(set(cells)) != len(cells):
+        raise LineError("idleArea: passes a slot twice")
+    return cells
+
+
 class Lines:
     """A layout put on a table: the slot graph and what each xbot may use. LineError if it does not fit the
     table.
@@ -157,11 +208,9 @@ class Lines:
         """Validate the layout against the table and build lanes, idle cells and rotation spots."""
         self.spec = spec
         self.layout = layout
-        self.lanes = [(lane, self._trace(lane.points, lane.name)) for lane in spec.lanes]
+        self.lanes = [(lane, _trace(layout, lane.points, lane.name)) for lane in spec.lanes]
         self.lane_cells = frozenset(c for _, cells in self.lanes for c in cells)
-        self.idle = self._trace(spec.idle_area, "idleArea") if spec.idle_area else []
-        if len(set(self.idle)) != len(self.idle):
-            raise LineError("idleArea: passes a slot twice")
+        self.idle = idle_slots(spec, layout)
         self.turn_spots = [self._spot(p) for p in spec.turn_spots]
         self.graph = self._graph()
         self.reverse = {c: [] for c in self.graph}
@@ -171,33 +220,6 @@ class Lines:
         self._check_connected()
         self._spurs = {}
         self.idle_region = frozenset(self.idle).union(*[self.spur(c) for c in self.idle])
-
-    def _mm(self, cell):
-        """Format a cell centre in millimetres for error messages."""
-        x, y = self.layout.center(cell)
-        return f"({x * 1000:.0f}, {y * 1000:.0f}) mm"
-
-    def _cell(self, point, what):
-        """Resolve a point to a usable slot centre or raise LineError."""
-        cell = self.layout.cell_at(*point)
-        if cell is None:
-            raise LineError(f"{what}: ({point[0] * 1000:g}, {point[1] * 1000:g}) mm is not a slot centre on the table")
-        return cell
-
-    def _trace(self, points, what):
-        """The slots a line passes, in order."""
-        cells = [self._cell(points[0], what)]
-        for point in points[1:]:
-            a, b = cells[-1], self._cell(point, what)
-            if a[0] != b[0] and a[1] != b[1]:
-                raise LineError(f"{what}: from {self._mm(a)} to {self._mm(b)} is not along a row or a column")
-            step = ((b[0] > a[0]) - (b[0] < a[0]), (b[1] > a[1]) - (b[1] < a[1]))
-            while cells[-1] != b:
-                c = (cells[-1][0] + step[0], cells[-1][1] + step[1])
-                if c not in self.layout.cells:
-                    raise LineError(f"{what}: crosses a hole at {self._mm(c)}")
-                cells.append(c)
-        return cells
 
     def _spot(self, point):
         """Validate a configured rotation spot and return its position in metres."""
@@ -238,7 +260,7 @@ class Lines:
             missing = sorted(lanes - steps_from(edges, first, lanes).keys())
             if missing:
                 a, b = (first, missing[0]) if way == "to" else (missing[0], first)
-                raise LineError(f"the lanes lead nowhere from {self._mm(a)} to {self._mm(b)}: "
+                raise LineError(f"the lanes lead nowhere from {_mm(self.layout, a)} to {_mm(self.layout, b)}: "
                                 "every lane slot must lead to every other (mind the one-way lanes)")
 
     def spur(self, cell):

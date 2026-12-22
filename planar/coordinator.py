@@ -11,7 +11,7 @@ from . import mapf
 from .driver import DriverError
 from .layout import (ANGLE_TOLERANCE_RAD, EXACT_M, POSITION_TOLERANCE_M, angle_difference, hull,
                      is_square_aligned, overlap, steps_from, wrap_angle)
-from .lines import LineError, Lines
+from .lines import LineError, Lines, idle_slots
 from .height import HeightMoves
 from .statemachines import ErrorID
 
@@ -182,8 +182,10 @@ class Coordinator:
         self.flyway_status = {}    # (column, row): (power W, CPU, amplifier, motor deg C), read now and then
         self._zones_read_at = 0.0
         self._flyways_read_at = None
-        self.line_spec = line_spec  # line mode: the lanes they travel on (see lines.py); None: free
-        # line mode: () -> LineSpec, to read the layout again at every connect (a Reset); OSError
+        # The layout (see lines.py): with lanes, line mode, they travel only on those; without, free
+        # mode, the free ones waiting in its idle area. None: free, without one.
+        self.line_spec = line_spec
+        # with a layout: () -> LineSpec, to read the layout again at every connect (a Reset); OSError
         # when it cannot be read (the one read before is used then), LineError when it is no layout.
         self.line_source = line_source
         self.line_problem = ""     # why the last connect did not take the line layout as it is now
@@ -309,10 +311,12 @@ class Coordinator:
             except OSError as e:
                 problem = f"the line layout could not be read again ({e}); the one read before is used"
                 log.warning("%s", problem)
-        lines = None
+        lines, idle = None, []
         if spec is not None:
             try:
-                lines = Lines(spec, layout)
+                if spec.lanes:
+                    lines = Lines(spec, layout)
+                idle = lines.idle if lines else idle_slots(spec, layout)
             except LineError as e:
                 return self._layout_invalid(f"the line layout does not fit the table: {e}")
         zones = {}
@@ -337,7 +341,7 @@ class Coordinator:
         with self.lock:
             self.zones, self.zone_problem = zones, ""
             if spec is not None and self.line_spec is not None and spec.text != self.line_spec.text:
-                log.info("line mode: the line layout has changed since it was read before")
+                log.info("the line layout has changed since it was read before")
             self.line_spec, self.line_problem = spec, problem
             self.layout = layout
             self.lines = lines
@@ -353,11 +357,11 @@ class Coordinator:
             self.connected = True
             self._signature = None
             if lines:
-                if self.loading_station:
-                    log.warning("line mode: the loading queue is the line layout's idleArea, not LOADING_STATION")
-                self.queue = list(lines.idle)
+                self.queue = list(idle)
             else:
-                self.queue = self._queue_slots() if self.loading_station else []
+                self.queue = list(idle) or (self._queue_slots() if self.loading_station else [])
+            if self.loading_station and (lines or idle):
+                log.warning("the loading queue is the line layout's idleArea, not LOADING_STATION")
             self._update(readings, self.clock())
             log.info("PMC connected: table %dx%d flyways, holes %s, xbots %s", layout.cols, layout.rows,
                      sorted(layout.holes), sorted(readings))
@@ -370,6 +374,9 @@ class Coordinator:
                                 "fit wait where they are, on a lane in the way", len(lines.idle), len(self.agents))
             else:
                 log.info("table slots:\n%s", layout.describe())
+                if idle and len(idle) < len(self.agents):
+                    log.warning("the idle area has %d slots for %d xbots; the free xbots that do not fit wait "
+                                "where they are", len(idle), len(self.agents))
             if self.queue:
                 log.info("loading queue: %s", self.queue[:len(self.agents)])
             for name, zone in zones.items():

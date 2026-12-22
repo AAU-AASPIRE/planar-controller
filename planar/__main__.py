@@ -57,9 +57,9 @@ def _ids(text):
 
 
 def _mode(text):
-    """Validate and normalize the free or line routing mode."""
-    if text.strip().lower() not in ("free", "line"):
-        raise argparse.ArgumentTypeError(f"free or line, not {text!r}")
+    """Validate and normalize the routing mode: free, line, or auto (by the layout)."""
+    if text.strip().lower() not in ("free", "line", "auto"):
+        raise argparse.ArgumentTypeError(f"free, line or auto, not {text!r}")
     return text.strip().lower()
 
 
@@ -112,7 +112,8 @@ def parse_args():
     p.add_argument("--blocked-timeout", type=_number, metavar="S", default=_env("BLOCKED_TIMEOUT_S"))
     p.add_argument("--loading-station", type=_point_mm, metavar="X,Y", default=_env("LOADING_STATION"))
     p.add_argument("--idle-rz", type=_quarter_deg, metavar="DEG", default=_env("IDLE_RZ"))
-    p.add_argument("--mode", type=_mode, metavar="free|line", default=_env("MODE", "free"))
+    p.add_argument("--mode", type=_mode, metavar="free|line|auto", default=_env("MODE", "free"),
+                   help="line: only on the layout's lanes; free: anywhere; auto: line if the layout has lanes, else free")
     p.add_argument("--planner", choices=("classic", "blended"), default=_env("PLANNER", "classic"),
                    help="classic (default) or experimental blended XY corners; restart to switch")
     p.add_argument("--line-layout", metavar="FILE|URL", default=_env("LINE_LAYOUT"))
@@ -141,11 +142,11 @@ async def detect(driver):
         return shuttles
 
 
-async def line_layout(source, retry_s=10.0):
-    """Load a line layout, retrying unavailable URLs and rejecting invalid layouts."""
+async def line_layout(source, mode, retry_s=10.0):
+    """Load a line layout as the mode takes it, retrying unavailable URLs and rejecting invalid layouts."""
     while True:
         try:
-            spec = await asyncio.to_thread(lines.load, source)
+            spec = lines.for_mode(await asyncio.to_thread(lines.load, source), mode)
         except lines.LineError as e:
             raise SystemExit(f"LINE_LAYOUT {source}: {e}") from None
         except OSError as e:
@@ -154,7 +155,8 @@ async def line_layout(source, retry_s=10.0):
             log.warning("waiting for the line layout from %s: %s", source, e)
             await asyncio.sleep(retry_s)
             continue
-        log.info("line mode: %d lanes from %s", len(spec.lanes), source)
+        log.info("%s mode: %d lanes, %s idle area, from %s", "line" if spec.lanes else "free", len(spec.lanes),
+                 "an" if spec.idle_area else "no", source)
         return spec
 
 
@@ -195,12 +197,10 @@ async def main():
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("asyncua").setLevel(logging.WARNING)  # it logs every request at INFO
     line_spec = None
-    if args.mode == "line":
-        if not args.line_layout:
-            raise SystemExit("MODE=line needs LINE_LAYOUT (a JSON file or URL)")
-        line_spec = await line_layout(args.line_layout)
-    elif args.line_layout:
-        log.warning("LINE_LAYOUT is set but MODE is free: the lanes are not used")
+    if args.line_layout:
+        line_spec = await line_layout(args.line_layout, args.mode)
+    elif args.mode == "line":
+        raise SystemExit("MODE=line needs LINE_LAYOUT (a JSON file or URL)")
     zone_specs = []
     if args.zones:
         try:
@@ -214,7 +214,7 @@ async def main():
                            speed=args.speed, accel=args.accel,
                            patience_s=args.blocked_timeout or None, loading_station=args.loading_station,
                            idle_rz=args.idle_rz, line_spec=line_spec,
-                           line_source=(lambda: lines.load(args.line_layout)) if line_spec else None,
+                           line_source=(lambda: lines.for_mode(lines.load(args.line_layout), args.mode)) if line_spec else None,
                            zones=zone_specs)
     server = OpcUaServer(ctl, args.endpoint, answer_when_done=args.answer_when_done)
     await server.init()

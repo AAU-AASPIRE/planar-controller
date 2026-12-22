@@ -73,6 +73,13 @@ else.
 - A target turned off the axes (say 45 degrees) is still turned on its own spot: the target must
   then be on a spot.
 
+### Without lanes
+
+A layout may hold only an `idleArea`, no lanes and no turn spots. With `MODE=auto` or `MODE=free` the xbots
+then travel anywhere on the table, and the free ones queue in the idle area instead of going back to where
+they were. `MODE=auto` goes by the layout as it is at each Reset of the table: with lanes line mode, without
+free mode.
+
 ### idleArea
 
 A line like a lane's: the loading queue in order, its first point the loading position. The
