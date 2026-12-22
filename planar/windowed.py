@@ -219,6 +219,35 @@ class WindowedTable:
         self.targets.pop(xid, None)
         self._next = -INF
 
+    def halt(self, now):
+        """Every goal dropped (not finished): each shuttle stops where its move in flight ends."""
+        self.goals.clear()
+        self.visits.clear()
+        self.targets.clear()
+        self._plan(now)
+
+    @property
+    def still(self):
+        """No shuttle moving, landing or being lifted."""
+        return not self.height.going and not any(t.running for t in self.executor.tracks.values())
+
+    def lay_out(self, graph):
+        """Another route graph of the same table (a station moved), while it stands: ``halt`` first, then once it is
+        ``still`` and every shuttle stands on a place of the new graph. ValueError if one of these does not hold."""
+        if self.goals or not self.still:
+            raise ValueError("the shuttles are moving")
+        off = [x for x, r in self.driver.read().items() if r.state != "off" and graph.place_at(r.x, r.y) is None]
+        if off:
+            raise ValueError(f"shuttles {off} stand on no place of the new route layout")
+        old = self.planner
+        self.graph, self.layout = graph, graph.layout
+        self.planner = Planner(graph, self.timing, self.margin)
+        for name in ("quantum", "simple", "keep_clear", "keep_s"):
+            setattr(self.planner, name, getattr(old, name))
+        self.planner.no_turn |= {spot for spot in old.no_turn if spot in graph.places}
+        self.executor = Executor(graph, self.driver, self.timing, self._event)
+        self.timelines, self._prefer = {}, {}
+
     def tick(self, now):
         self._now = now
         self.height.tick(now)

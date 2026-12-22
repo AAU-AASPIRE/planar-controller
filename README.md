@@ -481,6 +481,16 @@ a station is late or a unit is rerouted. A library and a demo so far (`tools/dem
 simulated driver or Planar Motor's simulator), not yet behind the OPC UA interface:
 [planned mode](mkdocs/docs/planned-mode.md).
 
+A route layout can be made from where the stations are, instead of by hand (`planar/autolayout.py`, about a
+second): the docks at the stations' points, the Infeed's queue and the waiting places chosen so that a shuttle
+finds a way from every station to every other with all the other places taken. It says in plain words what is not
+good about a layout, also about one made by hand:
+
+```bash
+python -m planar.autolayout stations.json --out layout.json      # {"table": {...}, "stations": {"Filling": [360, 900, 0], ...}}
+python -m planar.autolayout --check config/routes/lab.json
+```
+
 ## Known limitations
 
 - **The PMC's obstacle check**: the PMC stops an xbot sent into the way another is still
@@ -507,6 +517,7 @@ simulated driver or Planar Motor's simulator), not yet behind the OPC UA interfa
 | `planar/coordinator.py` | turns tasks into plans and plans into motions |
 | `planar/mapf.py` | the multi-xbot planner |
 | `planar/lines.py` | line mode: the layout, its slot graph and who may use which slots |
+| `planar/autolayout.py` | a route layout made from where the stations are, and what is not good about one |
 | `planar/zones.py` | the zones of `ZONES` |
 | `planar/layout.py` | the table: flyways, holes, slots, footprints, boxes |
 | `planar/driver.py` | what the coordinator needs from a PMC; a driver for another kind of table implements its `connect`, `read`, `move`, `rotate` and `stop`, the rest is optional |
