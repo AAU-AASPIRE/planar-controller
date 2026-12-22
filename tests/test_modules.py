@@ -159,6 +159,17 @@ def test_a_shuttle_changes_its_own_mode_only_while_waiting_and_never_to_manual()
     assert one.mode == UnitMode.PRODUCTION
 
 
+def test_going_into_maintenance_frees_the_occupation():
+    cell = Cell({1: c(0, 0)})
+    one = cell.s[1]
+    assert one.occupation.occupy("task-a") == (True, ErrorID.NONE)
+    assert one.command("ChangeMode", "task-a", 1) == (True, ErrorID.NONE)   # Production: kept
+    assert one.occupation.holder == "task-a"
+    assert one.command("ChangeMode", "task-a", 2) == (True, ErrorID.NONE)   # Maintenance: freed
+    assert not one.occupation.occupied
+    assert one.occupation.occupy("task-b") == (True, ErrorID.NONE)
+
+
 def test_without_cascade_each_shuttle_is_brought_up_on_its_own_and_only_once_the_table_is():
     cell = Cell({1: c(0, 0), 2: c(2, 0)})
     cell.ctl = PlanarController(cell.sim, [1, 2], clock=lambda: cell.t, plan_timeout=0.3, cascade=False)

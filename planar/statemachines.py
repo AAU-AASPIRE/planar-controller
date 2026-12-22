@@ -133,6 +133,14 @@ class Occupation:
         self._changed()
         return OK
 
+    def clear(self):
+        """Drop whoever holds it (the module went into Maintenance: the holder's task failed)."""
+        with self._lock:
+            if self._holder is None:
+                return
+            self._holder = None
+        self._changed()
+
     def _changed(self):
         if self._on_change:
             self._on_change(self.occupied)
@@ -319,7 +327,8 @@ class Module:
 
     Its unit mode (``UnitMode``, Production at power-up) is its own, not its parent's: ChangeMode
     takes Production or Maintenance in Stopped, Idle or Aborted (D64 (5)). The mode gates nothing
-    here; the line plans by it (production claims a module in Production only).
+    here; the line plans by it (production claims a module in Production only). Going into
+    Maintenance frees the occupation: the task that held it failed (D66).
     """
 
     def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None, cascade=True):
@@ -454,6 +463,8 @@ class Module:
                 log.info("%s: mode %s -> %s", self.name, self.mode.name, mode.name)
                 self.mode = mode
                 self._notify()
+            if mode == UnitMode.MAINTENANCE:
+                self.occupation.clear()
             return OK
 
     def fail(self, error):
