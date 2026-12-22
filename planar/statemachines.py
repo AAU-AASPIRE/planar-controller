@@ -33,6 +33,7 @@ class ErrorID(IntEnum):
     MASTERSHIP_LOST = 32    # another program (PMT, another controller) has taken mastership of the PMC
     ZONE_CLOSED = 33        # the target is in a zone that is switched off or fenced (Equipment/Zones)
     ZONES_INVALID = 34      # a zone of ZONES is not on the table, or the PMC would not define it
+    XBOT_LANDED = 35        # the xbot is landed (set down on the table): levitate it before it moves
 
 
 class SkillState(IntEnum):

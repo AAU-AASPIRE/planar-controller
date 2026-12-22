@@ -3,7 +3,7 @@
 import math
 
 from . import mapf
-from .driver import Driver, DriverError, Reading
+from .driver import HOVER_Z_M, LAND_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
 from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
 from .statemachines import ErrorID
 
@@ -46,6 +46,8 @@ class SimXbot:
         self.off = False    # switched off: in a zone switched off, or after an accident
         self.accident = False
         self.payload = (0.0, 0.0)
+        self.z = HOVER_Z_M  # its height (m); landed: resting on the table
+        self.landed = False
 
 
 class SimDriver(Driver):
@@ -117,8 +119,8 @@ class SimDriver(Driver):
             elif xb.motion and not xb.paused:
                 state, detail = "moving", ""
             else:
-                state, detail = "idle", ""
-            out[xid] = Reading(xb.x, xb.y, xb.rz, state, detail)
+                state, detail = "idle", "XBOT_LANDED" if xb.landed else ""
+            out[xid] = Reading(xb.x, xb.y, xb.rz, state, detail, xb.z, xb.landed)
         return out
 
     def move(self, xid, x, y, speed, accel):
@@ -161,6 +163,28 @@ class SimDriver(Driver):
         xb.motion = ("rotate", xb.rz, xb.rz + turn, self.now, total, distance, self.turn_speed, self.turn_accel)
         self.turns.append((xid, turn))
         self.commands.append((self.now, xid, "rotate", rz))
+        return total
+
+    def land(self, xid):
+        """Set the xbot down where it stands: it reads as moving, then idle and landed (z 0)."""
+        xb = self._ready(xid, flying=False)
+        self.commands.append((self.now, xid, "land"))
+        if xb.landed:
+            return 0.0
+        xb.motion = ("z", xb.z, 0.0, self.now, LAND_S, xb.z, None, None)
+        return LAND_S
+
+    def levitate(self, xid, z=None):
+        """Lift the xbot off the table (LAND_S) and to height z, or change its height (at Z_SPEED_M_S)."""
+        z = HOVER_Z_M if z is None else float(z)
+        if not Z_RANGE_M[0] - 1e-9 <= z <= Z_RANGE_M[1] + 1e-9:
+            raise DriverError(f"xbot {xid}: height {z * 1000:g} mm is out of its range "
+                              f"({Z_RANGE_M[0] * 1000:g} to {Z_RANGE_M[1] * 1000:g} mm)", ErrorID.OUT_OF_RANGE)
+        xb = self._ready(xid, flying=False)
+        self.commands.append((self.now, xid, "levitate", z))
+        total = (LAND_S if xb.landed else 0.0) + abs(z - (HOVER_Z_M if xb.landed else xb.z)) / Z_SPEED_M_S
+        xb.motion = ("z", xb.z, z, self.now, total, abs(z - xb.z), None, None)
+        xb.landed = False  # off the table as soon as it lifts
         return total
 
     def stop(self, xid=0):
@@ -330,9 +354,12 @@ class SimDriver(Driver):
             raise DriverError(f"xbot {xid} not detected")
         return xb
 
-    def _ready(self, xid):
-        """Require a detected, enabled, fault-free xbot with no active motion."""
+    def _ready(self, xid, flying=True):
+        """Require a detected, enabled, fault-free xbot with no active motion (flying: and not landed, for a
+        move in X, Y or Rz: the PMC's WRONGXBOTSTATE)."""
         xb = self._xbot(xid)
+        if flying and xb.landed:
+            raise DriverError(f"xbot {xid} is landed: levitate it first", ErrorID.XBOT_LANDED)
         if xb.off:
             raise DriverError(f"xbot {xid} is switched off")
         if xb.fault:
@@ -352,6 +379,12 @@ class SimDriver(Driver):
             kind, start, target, t0, total, distance, speed, accel = xb.motion
             if xb.paused:  # the time paused does not count
                 xb.motion = (kind, start, target, t0 + dt, total, distance, speed, accel)
+                continue
+            if kind == "z":  # landing, levitating or a height change: at an even pace
+                f = 1.0 if total <= 0 else min(1.0, (now - t0) / total)
+                xb.z = start + (target - start) * f
+                if f >= 1.0:
+                    xb.z, xb.landed, xb.motion = target, target == 0.0, None
                 continue
             f = _fraction(now - t0, total, distance, speed, accel)
             if kind == 'blend':

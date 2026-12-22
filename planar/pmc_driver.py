@@ -21,12 +21,13 @@ if not hasattr(pm, "XBOTSTATE"):  # older pmclibs name their enums otherwise (Xb
     raise ImportError(f"{_have} is not the one the controller is written for: "
                       "pip install dependencies/pmclib-117.9.1-py3-none-any.whl")
 
-from .driver import Driver, DriverError, Reading
+from .driver import HOVER_Z_M, LAND_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
 from .layout import parse_pmc_config, pmc_flyway_ids, wrap_angle
 from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
 
+LEVITATE_WAIT_S = 3.0     # how long levitate() waits for a landed xbot to fly before the height move
 MASTERSHIP_CHECK_S = 1.0  # how often read() asks the PMC whether this is still its master
 ACCIDENT_CHECK_S = 1.0    # how often, while an xbot reads as off or in fault, whether it had an accident
 _ZONE_OPERATIONS = {
@@ -40,6 +41,8 @@ _IDLE = {pm.XBOTSTATE.XBOT_IDLE}
 _MOVING = {pm.XBOTSTATE.XBOT_MOTION, pm.XBOTSTATE.XBOT_WAIT, pm.XBOTSTATE.XBOT_STOPPING,
            pm.XBOTSTATE.XBOT_HOLDPOSITION, pm.XBOTSTATE.XBOT_RESERVED1}
 _FAULT = {pm.XBOTSTATE.XBOT_ERROR, pm.XBOTSTATE.XBOT_OBSTACLE_DETECTED, pm.XBOTSTATE.XBOT_STOPPED}
+# Landed: at rest on the table, healthy (idle, landed), not switched off.
+_LANDED = {pm.XBOTSTATE.XBOT_LANDED}
 _READY_PMC = {pm.PMCSTATUS.PMC_FULLCTRL, pm.PMCSTATUS.PMC_INTELLIGENTCTRL}
 # The PMC's return codes (PMCRTN) of a refused command, as the controller's: the rest stay PMC_ERROR.
 # WRONGXBOTPOSITION on a turn: the PMC turns an xbot only on a flyway's centre (to within a millimetre:
@@ -241,7 +244,7 @@ class PmcDriver(Driver):
                 if not sys_cmd.is_master():
                     raise DriverError("another program has taken mastership of the PMC (PMT, or another "
                                       "controller); Reset the table to take it back", ErrorID.MASTERSHIP_LOST)
-            troubled = [i for i in infos if i.xbot_state not in _IDLE | _MOVING]
+            troubled = [i for i in infos if i.xbot_state not in _IDLE | _MOVING | _LANDED]
             if not troubled:
                 self._accidents = set()
             elif now - self._accidents_checked >= ACCIDENT_CHECK_S:
@@ -251,7 +254,7 @@ class PmcDriver(Driver):
         out = {}
         for i in infos:
             state = i.xbot_state
-            if state in _IDLE:
+            if state in _IDLE or state in _LANDED:
                 kind = "idle"
             elif state in _MOVING:
                 kind = "moving"
@@ -261,8 +264,44 @@ class PmcDriver(Driver):
                 kind = "off"
             detail = state.name if int(i.xbot_id) not in self._accidents else f"ACCIDENT ({state.name})"
             # The PMC's angle is not wrapped: turned round twice clockwise, it reads -720 deg.
-            out[int(i.xbot_id)] = Reading(float(i.x_pos), float(i.y_pos), wrap_angle(float(i.rz_pos)), kind, detail)
+            out[int(i.xbot_id)] = Reading(float(i.x_pos), float(i.y_pos), wrap_angle(float(i.rz_pos)), kind, detail,
+                                          float(getattr(i, "z_pos", HOVER_Z_M)), state in _LANDED)
         return out
+
+    def land(self, xid):
+        """Set the xbot down where it stands (levitation_command LAND, about 400 ms)."""
+        with self._pmc():
+            xbot_cmd.levitation_command(int(xid), pm.LEVITATEOPTIONS.LAND, pm.LEVITATIONSPEED.APPROX_400MS)
+        return LAND_S
+
+    def levitate(self, xid, z=None):
+        """Lift the xbot (levitation_command LEVITATE, about 400 ms, when it is landed: waited for, up to
+        LEVITATE_WAIT_S), then to height z with a short-axes move (its Rx, Ry 0 and its Rz kept)."""
+        z = HOVER_Z_M if z is None else float(z)
+        if not Z_RANGE_M[0] - 1e-9 <= z <= Z_RANGE_M[1] + 1e-9:
+            raise DriverError(f"xbot {xid}: height {z * 1000:g} mm is out of its range "
+                              f"({Z_RANGE_M[0] * 1000:g} to {Z_RANGE_M[1] * 1000:g} mm)", ErrorID.OUT_OF_RANGE)
+        with self._pmc():
+            info = next(i for i in self._all() if int(i.xbot_id) == int(xid))
+            total = 0.0
+            if info.xbot_state in _LANDED:
+                xbot_cmd.levitation_command(int(xid), pm.LEVITATEOPTIONS.LEVITATE, pm.LEVITATIONSPEED.APPROX_400MS)
+                deadline = time.monotonic() + LEVITATE_WAIT_S
+                while True:
+                    info = next(i for i in self._all() if int(i.xbot_id) == int(xid))
+                    if info.xbot_state in _IDLE:
+                        break
+                    if time.monotonic() > deadline:
+                        raise DriverError(f"xbot {xid} did not levitate ({info.xbot_state.name})", ErrorID.XBOT_FAULT)
+                    time.sleep(0.05)
+                total = LAND_S
+            now = float(getattr(info, "z_pos", HOVER_Z_M))
+            if abs(z - now) > 1e-5:
+                xbot_cmd.short_axes_motion_si(
+                    self._next_label(), int(xid), pm.POSITIONMODE.ABSOLUTE, z, 0.0, 0.0, float(info.rz_pos),
+                    Z_SPEED_M_S, 1.0, 1.0, 1.0, pm.SHORTAXESCENTERMODE.XBOT_CENTER, 0.0, 0.0)
+                total += abs(z - now) / Z_SPEED_M_S
+            return total
 
     def move(self, xid, x, y, speed, accel):
         """Send an absolute straight XY move ending at rest; return its expected duration."""

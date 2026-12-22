@@ -28,7 +28,7 @@ class _Names:
 
 def _load(monkeypatch, state, enums=("XBOTSTATE", "PMCSTATUS", "ROTATIONMODE", "POSITIONMODE", "LINEARPATHTYPE",
                                       "LEVITATEOPTIONS", "MOTIONINTERRUPTOPTIONS", "MOTIONBUFFEROPTIONS",
-                                      "ARCMODE", "ARCTYPE", "ARCDIRECTION")):
+                                      "ARCMODE", "ARCTYPE", "ARCDIRECTION", "LEVITATIONSPEED", "SHORTAXESCENTERMODE")):
     """planar/pmc_driver.py on a stand-in pmclib with these enums."""
     pm = types.ModuleType("pmclib.pmc_types")
     for enum in enums:
@@ -38,7 +38,15 @@ def _load(monkeypatch, state, enums=("XBOTSTATE", "PMCSTATUS", "ROTATIONMODE", "
     pm.XBotPayloadSettings = lambda *values: values
     xbot = types.ModuleType("pmclib.xbot_commands")
     xbot.get_all_xbot_info = lambda option: [types.SimpleNamespace(
-        xbot_id=1, x_pos=0.12, y_pos=0.36, rz_pos=state["rz"], xbot_state=_Member(state.get("xbot", "XBOT_IDLE")))]
+        xbot_id=1, x_pos=0.12, y_pos=0.36, z_pos=state.get("z", 0.001), rz_pos=state["rz"],
+        xbot_state=_Member(state.get("xbot", "XBOT_IDLE")))]
+
+    def levitation(xid, mode, speed):
+        """Emulate landing and levitating: the xbot's state follows at once."""
+        state["sent"].append(("levitation", xid, mode, speed))
+        state["xbot"], state["z"] = ("XBOT_LANDED", 0.0) if mode == "LAND" else ("XBOT_IDLE", 0.001)
+    xbot.levitation_command = levitation
+    xbot.short_axes_motion_si = lambda *args: state["sent"].append(("short axes", *args))
     xbot.get_xbot_ids = lambda: types.SimpleNamespace(xbot_count=2, xbot_ids_array=[1, 2])
     xbot.get_all_accident_xbots = lambda: types.SimpleNamespace(
         xbot_count=len(state.get("accidents", [])), xbot_ids_array=list(state.get("accidents", [])) + [0])
@@ -230,3 +238,32 @@ def test_a_move_is_sent_with_the_speed_and_acceleration_it_is_given(pmc):
     assert driver.move(1, 0.36, 0.48, 0.3, 1.2) == 1.0
     (_, _, xid, _, _, x, y, final_speed, speed, accel, _), = state["sent"]
     assert (xid, x, y, final_speed, speed, accel) == (1, 0.36, 0.48, 0.0, 0.3, 1.2)
+
+
+def test_a_landed_xbot_reads_idle_and_landed_not_off(pmc):
+    """XBOT_LANDED is an xbot at rest on the table, healthy: idle and landed, its height 0."""
+    driver, state = pmc
+    state["xbot"], state["z"] = "XBOT_LANDED", 0.0
+    reading = driver.read()[1]
+    assert (reading.state, reading.detail, reading.landed, reading.z) == ("idle", "XBOT_LANDED", True, 0.0)
+
+
+def test_an_xbot_is_landed_and_levitated_to_a_height_its_rz_kept(pmc):
+    """Land: levitation_command LAND. Levitate to 3 mm: LEVITATE, then a short-axes move to z 3 mm, its Rz as the
+    PMC has it (not wrapped), Rx and Ry level."""
+    driver, state = pmc
+    state["rz"] = -4 * math.pi
+    assert driver.land(1) == pytest.approx(0.4)
+    assert driver.read()[1].landed
+    assert driver.levitate(1, 0.003) == pytest.approx(0.4 + 0.002 / 0.01)
+    (_, _, land, _), (_, _, levitate, _), short = state["sent"]
+    assert (land, levitate) == ("LAND", "LEVITATE")
+    assert short[0] == "short axes" and short[2:8] == (1, "ABSOLUTE", 0.003, 0.0, 0.0, -4 * math.pi)
+
+
+def test_a_height_out_of_the_xbots_range_is_refused_and_nothing_sent(pmc):
+    driver, state = pmc
+    module = _module(driver)
+    with pytest.raises(module.DriverError) as e:
+        driver.levitate(1, 0.005)
+    assert e.value.code == module.ErrorID.OUT_OF_RANGE and state["sent"] == []
