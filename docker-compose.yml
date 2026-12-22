@@ -26,9 +26,18 @@ services:
       MQTT_URL: ${MQTT_URL:-}
       DISPLACE_HELD: ${DISPLACE_HELD:-0}
       BLOCKED_TIMEOUT_S: ${BLOCKED_TIMEOUT_S:-0}
+      LOADING_STATION: ${LOADING_STATION:-}
+      IDLE_RZ: ${IDLE_RZ:-}
+      MODE: ${MODE:-free}
+      PLANNER: ${PLANNER:-classic}
+      LINE_LAYOUT: ${LINE_LAYOUT:-}
+      ZONES: ${ZONES:-}
       XBOT_SPEED: ${XBOT_SPEED:-0.5}
       XBOT_ACCEL: ${XBOT_ACCEL:-2.0}
+      XBOT_JERK: ${XBOT_JERK:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./config:/app/config:ro  # the line layout and zones files (LINE_LAYOUT=config/..., ZONES=config/...)
     logging:
       driver: json-file
       options:

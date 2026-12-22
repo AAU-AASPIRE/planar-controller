@@ -4,29 +4,10 @@ import json
 
 import pytest
 
-from planar.layout import Layout
-from planar.modules import PlanarController
-from planar.mqtt_publisher import MqttPublisher, broker, state_of
-from planar.sim_driver import SimDriver
+from harness import Cell, c
 from planar.statemachines import SkillState
-from test_modules import STRIP, c
-from test_modules import Cell as StripCell
-
-SIM = Layout(cols=4, rows=3, holes=frozenset({(2, 1)}))  # the simulator's table, a flyway missing
-
-
-class Cell(StripCell):
-    """test_modules' cell, on the table given."""
-
-    def __init__(self, xbots, layout=STRIP):
-        self.t = 0.0
-        self.sim = SimDriver(layout, {xid: (x / 1000, y / 1000, 0.0) for xid, (x, y) in xbots.items()})
-        self.ctl = PlanarController(self.sim, sorted(xbots), clock=lambda: self.t, plan_timeout=0.3)
-        self.table = self.ctl.table
-        self.s = self.ctl.shuttles
-
-    def skill(self, xid):
-        return self.s[xid].skills["MoveToPosition"]
+from harness import SIM
+from planar.mqtt_publisher import MqttPublisher, broker, state_of
 
 
 class Client:

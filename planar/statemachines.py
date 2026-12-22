@@ -1,25 +1,4 @@
-"""
-The generic module level, as the generated IEC 61499 modules have it (work.md, "A generated
-module"):
-
-- Occupation: Occupy/Release(Session). A client picks a UUID, occupies with it, and every
-  command it sends carries it. Whether the module is occupied is published, the session never.
-- Module: the PackML state manager. Stopped -Reset-> Resetting {procedure} -> Idle -Start->
-  Execute (stays while the occupant runs skills); Stop -> Stopping (the skills started over
-  OPC UA stop, wait until none is active, Stopping procedure) -> Stopped; Abort -> Aborted
-  (skills and equipment off) -Clear-> Stopped.
-- Skill: the skill core. Idle 0, Running 1, Stopping 2, Succeeded 3, Failed 4, Aborted 5. Start
-  from Idle, Succeeded or Failed; Succeeded returns to Idle by itself after 1.5 s, Failed stays;
-  Stop -> Stopping -> Failed with Interrupted; Abort -> Aborted at once; Reset only from Aborted.
-
-Every command answers [Accepted, ErrorID] at once; what it starts finishes later and shows in
-State. The skill's gate checks, in this order: the caller holds the occupation (NotPermitted),
-the module is in Execute (NotReady), the skill is not running (Busy), the parameters are in
-range (OutOfRange), the equipment is free (Busy).
-
-All state is guarded by one lock shared by everything in the process; whatever runs a skill or a
-procedure reports back through the callbacks it was handed, from any thread.
-"""
+"""Implement shared-lock occupation, skill lifecycles and PackML module states."""
 
 import logging
 import threading
@@ -50,9 +29,15 @@ class ErrorID(IntEnum):
     XBOT_NOT_DETECTED = 28  # the PMC does not report this xbot (missing or landed)
     XBOT_CROOKED = 29       # turned off the axes away from a flyway centre: it cannot travel
     MOTION_DEVIATED = 30    # a move ended somewhere else than it was sent
+    LINE_LAYOUT_INVALID = 31  # line mode: the line layout is none or does not fit the table (LineLayoutProblem)
+    MASTERSHIP_LOST = 32    # another program (PMT, another controller) has taken mastership of the PMC
+    ZONE_CLOSED = 33        # the target is in a zone that is switched off or fenced (Equipment/Zones)
+    ZONES_INVALID = 34      # a zone of ZONES is not on the table, or the PMC would not define it
+    XBOT_LANDED = 35        # the xbot is landed (set down on the table): levitate it before it moves
 
 
 class SkillState(IntEnum):
+    """Numeric states exposed by each skill's execution lifecycle."""
     IDLE = 0
     RUNNING = 1
     STOPPING = 2
@@ -71,6 +56,9 @@ class ModuleState(IntEnum):
     STOPPING = 7
     ABORTING = 8
     ABORTED = 9
+    HOLDING = 10
+    HELD = 11
+    UNHOLDING = 12
     RESETTING = 15
 
 
@@ -85,6 +73,7 @@ class UnitMode(IntEnum):
 MODE_CHANGE_STATES = (ModuleState.STOPPED, ModuleState.IDLE, ModuleState.ABORTED)
 # The modes a client may command; one that relaxes safeguards (Manual) is selected at the machine (D64 (5)).
 COMMANDED_MODES = (UnitMode.PRODUCTION, UnitMode.MAINTENANCE)
+_HOLD_STATES = (ModuleState.HOLDING, ModuleState.HELD, ModuleState.UNHOLDING)
 
 
 Answer = tuple[bool, ErrorID]
@@ -92,17 +81,21 @@ OK: Answer = (True, ErrorID.NONE)
 
 
 def refuse(error) -> Answer:
+    """Return a rejected command result with a normalized ErrorID."""
     return (False, ErrorID(error))
 
 
 class Occupation:
+    """Track exclusive ownership by session without publishing the holder's identifier."""
     def __init__(self, lock, on_change=None):
+        """Initialize an unoccupied resource with a shared lock and optional change callback."""
         self._lock = lock
         self._holder = None
         self._on_change = on_change
 
     @property
     def occupied(self):
+        """Whether a session currently holds the resource."""
         return self._holder is not None
 
     @property
@@ -111,9 +104,17 @@ class Occupation:
         return self._holder or ""
 
     def holds(self, session):
+        """Whether the nonempty session matches the current holder."""
         return bool(session) and session == self._holder
 
+    def allows(self, session):
+        """Whether the session may command what is occupied: its occupant, or anyone while it is not
+        occupied.
+        """
+        return self._holder is None or self.holds(session)
+
     def occupy(self, session) -> Answer:
+        """Acquire ownership for a nonempty session, accepting repeated acquisition by its holder."""
         with self._lock:
             if not session:
                 return refuse(ErrorID.OUT_OF_RANGE)
@@ -126,6 +127,7 @@ class Occupation:
         return OK
 
     def release(self, session) -> Answer:
+        """Release ownership only for the current holder."""
         with self._lock:
             if not self.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
@@ -142,12 +144,14 @@ class Occupation:
         self._changed()
 
     def _changed(self):
+        """Notify the optional callback of the current occupied state."""
         if self._on_change:
             self._on_change(self.occupied)
 
 
 @dataclass(frozen=True)
 class Parameter:
+    """A named numeric skill parameter with inclusive bounds, default and unit."""
     name: str
     lower: float
     upper: float
@@ -155,6 +159,7 @@ class Parameter:
     unit: str = ""
 
     def in_range(self, value):
+        """Whether a value lies within the parameter's inclusive bounds."""
         return self.lower <= value <= self.upper
 
 
@@ -177,7 +182,9 @@ class SkillBody:
 
 
 class Skill:
+    """Gate commands and track asynchronous execution, results and errors for a skill body."""
     def __init__(self, name, lock, parameters, results, body, module):
+        """Bind the skill body and parameters to a module's lock and clock."""
         self.name = name
         self._lock = lock
         self.parameters = list(parameters)
@@ -195,11 +202,15 @@ class Skill:
 
     @property
     def active(self):
+        """Whether the skill is Running or Stopping."""
         return self.state in (SkillState.RUNNING, SkillState.STOPPING)
 
     # --- OPC UA commands -----------------------------------------------------------------
 
     def start(self, session, values) -> Answer:
+        """Check ownership, module readiness, activity, ranges and equipment before starting; return
+        acceptance immediately.
+        """
         with self._lock:
             if not self.module.occupation.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
@@ -221,18 +232,21 @@ class Skill:
             return OK
 
     def stop(self, session) -> Answer:
+        """Authorize the holder's request for an orderly halt."""
         with self._lock:
             if not self.module.occupation.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
             return self.halt()
 
     def abort(self, session) -> Answer:
+        """Authorize the holder's request for immediate skill cancellation."""
         with self._lock:
             if not self.module.occupation.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
             return self.kill()
 
     def reset(self, session) -> Answer:
+        """Return an aborted skill to Idle when requested by its holder."""
         with self._lock:
             if not self.module.occupation.holds(session):
                 return refuse(ErrorID.NOT_PERMITTED)
@@ -244,6 +258,7 @@ class Skill:
     # --- from the module (not gated again) -----------------------------------------------
 
     def halt(self) -> Answer:
+        """Enter Stopping and request orderly body completion without rechecking ownership."""
         with self._lock:
             if self.state != SkillState.RUNNING:
                 return refuse(ErrorID.NOT_READY)
@@ -252,6 +267,7 @@ class Skill:
             return OK
 
     def kill(self) -> Answer:
+        """Enter Aborted, invalidate late callbacks and abort the body without an ownership check."""
         with self._lock:
             if self.state == SkillState.ABORTED:
                 return refuse(ErrorID.NOT_READY)
@@ -261,6 +277,7 @@ class Skill:
             return OK
 
     def poll(self):
+        """Return a successful skill to Idle after SUCCEEDED_HOLD_S; failed skills remain failed."""
         with self._lock:
             if self.state == SkillState.SUCCEEDED and self._clock() - self._succeeded_at >= SUCCEEDED_HOLD_S:
                 self._set(SkillState.IDLE)
@@ -268,6 +285,7 @@ class Skill:
     # --- internals -----------------------------------------------------------------------
 
     def _begin(self, values, over_ua):
+        """Start a new run, reset results and bind its completion callback to the run ID."""
         self._run += 1
         run = self._run
         self.values = values
@@ -276,11 +294,13 @@ class Skill:
         self._set(SkillState.RUNNING, ErrorID.NONE)
 
         def finished(ok, error=ErrorID.NONE, results=None):
+            """Report completion for the captured run, even when called from another thread."""
             self._finished(run, ok, error, results)
 
         self.body.begin(values, finished)
 
     def _finished(self, run, ok, error, results):
+        """Apply results for the active run; ignore stale callbacks and mark orderly stops Interrupted."""
         with self._lock:
             if run != self._run or not self.active:
                 return
@@ -295,6 +315,7 @@ class Skill:
                 self._set(SkillState.FAILED, ErrorID(error))
 
     def _set(self, state, error=None):
+        """Update skill state and optional error, logging transitions."""
         if error is not None:
             self.error = ErrorID(error)
         if state != self.state:
@@ -307,9 +328,11 @@ class Procedure:
     """A module procedure (Resetting, Stopping): run(done) and done(ok, error) once."""
 
     def __init__(self, run=None):
+        """Store an optional asynchronous procedure implementation."""
         self._run = run
 
     def __call__(self, done):
+        """Run the procedure with done(ok, error), or succeed immediately when none is configured."""
         if self._run is None:
             done(True, ErrorID.NONE)
         else:
@@ -317,11 +340,10 @@ class Procedure:
 
 
 class Module:
-    """
-    The PackML state manager of one module, with its occupation and skills.
+    """A PackML state manager with occupation, skills and optional child modules.
 
     A module may have a parent (the table is the shuttles' parent): the parent's Stop and Abort
-    reach every child, and (``cascade``, the default) its Reset, Start and Clear the children in
+    reach every child, as its Hold and Unhold do, and (``cascade``, the default) its Reset, Start and Clear the children in
     the matching state; a child's skills run only while the parent is in Execute too. Without
     cascade every child is commanded on its own: the line plans each module's commands (D64).
 
@@ -331,7 +353,9 @@ class Module:
     Maintenance frees the occupation: the task that held it failed (D66).
     """
 
-    def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None, cascade=True):
+    def __init__(self, name, lock, clock, resetting=None, stopping=None, aborting=None, parent=None,
+                 cascade=True, holding=None, unholding=None, resuming=None):
+        """Configure lifecycle procedures and parent linkage, starting in Stopped."""
         self.name = name
         self._lock = lock
         self.clock = clock
@@ -348,16 +372,21 @@ class Module:
         self._resetting = resetting or Procedure()
         self._stopping = stopping or Procedure()
         self._aborting = aborting or (lambda: None)
+        self._holding = holding or Procedure()
+        self._unholding = unholding or Procedure()
+        self._resuming = resuming or (lambda: None)
         self._procedure_run = 0
         self._stopping_procedure_started = False
         self.listeners = []  # called with the module after every state or occupation change
 
     def add_skill(self, name, parameters, results, body):
+        """Create and register a skill sharing this module's lock."""
         skill = Skill(name, self._lock, parameters, results, body, self)
         self.skills[name] = skill
         return skill
 
     def ready_for_skills(self):
+        """Whether this module and every parent are in Execute."""
         if self.state != ModuleState.EXECUTE:
             return False
         return self.parent is None or self.parent.ready_for_skills()
@@ -366,12 +395,15 @@ class Module:
     # Only the occupant may command an occupied module; Abort is always taken.
 
     def command(self, name, session, *arguments) -> Answer:
+        """Authorize and dispatch a named command; Abort is allowed regardless of occupation."""
         with self._lock:
-            if name != "Abort" and self.occupation.occupied and not self.occupation.holds(session):
+            if name != "Abort" and not self.occupation.allows(session):
                 return refuse(ErrorID.NOT_PERMITTED)
             return {
                 "Reset": self.reset,
                 "Start": self.start,
+                "Hold": self.hold,
+                "Unhold": self.unhold,
                 "Stop": self.stop,
                 "Abort": self.abort,
                 "Clear": self.clear,
@@ -379,6 +411,7 @@ class Module:
             }[name](*arguments)
 
     def reset(self) -> Answer:
+        """Enter Resetting from Stopped and run initialization if the parent permits it."""
         with self._lock:
             if self.state != ModuleState.STOPPED:
                 return refuse(ErrorID.NOT_READY)
@@ -389,6 +422,7 @@ class Module:
             return OK
 
     def start(self) -> Answer:
+        """Enter Execute from Idle and start idle children when the parent is executing."""
         with self._lock:
             if self.state != ModuleState.IDLE:
                 return refuse(ErrorID.NOT_READY)
@@ -402,11 +436,43 @@ class Module:
             self._notify()
             return OK
 
-    def stop(self) -> Answer:
+    def hold(self) -> Answer:
+        """Pause an executing module and its executing children through the Holding procedure."""
         with self._lock:
-            if self.state not in (ModuleState.IDLE, ModuleState.STARTING, ModuleState.EXECUTE, ModuleState.RESETTING):
+            if self.state != ModuleState.EXECUTE:
                 return refuse(ErrorID.NOT_READY)
-            self._procedure_run += 1  # a Resetting still running is dropped
+            self._set(ModuleState.HOLDING)
+            for child in self.children:
+                if child.state == ModuleState.EXECUTE:
+                    child.hold()
+            self._run_procedure(self._holding, self._hold_done)
+            self._notify()
+            return OK
+
+    def unhold(self) -> Answer:
+        """Run the resume procedure from Held when the parent permits execution."""
+        with self._lock:
+            if self.state != ModuleState.HELD:
+                return refuse(ErrorID.NOT_READY)
+            if self.parent is not None and self.parent.state not in (ModuleState.EXECUTE, ModuleState.UNHOLDING):
+                return refuse(ErrorID.NOT_READY)
+            self._set(ModuleState.UNHOLDING)
+            self._run_procedure(self._unholding, self._unhold_done)
+            self._notify()
+            return OK
+
+    def stop(self) -> Answer:
+        """Resume held equipment, halt OPC UA skills and children, then stop once active skills finish."""
+        with self._lock:
+            if self.state not in (ModuleState.IDLE, ModuleState.STARTING, ModuleState.EXECUTE, ModuleState.RESETTING,
+                                  *_HOLD_STATES):
+                return refuse(ErrorID.NOT_READY)
+            if self.state in _HOLD_STATES:
+                try:
+                    self._resuming()
+                except Exception:
+                    log.exception("%s: resuming", self.name)
+            self._procedure_run += 1  # a Resetting, Holding or Unholding still running is dropped
             self._set(ModuleState.STOPPING)
             self._stopping_procedure_started = False
             for skill in self.skills.values():
@@ -419,6 +485,7 @@ class Module:
             return OK
 
     def abort(self) -> Answer:
+        """Invalidate procedures, abort active skills and equipment, and propagate Abort to all children."""
         with self._lock:
             if self.state in (ModuleState.ABORTING, ModuleState.ABORTED):
                 return refuse(ErrorID.NOT_READY)
@@ -438,6 +505,7 @@ class Module:
             return OK
 
     def clear(self) -> Answer:
+        """Return an aborted module and its aborted children to Stopped."""
         with self._lock:
             if self.state != ModuleState.ABORTED:
                 return refuse(ErrorID.NOT_READY)
@@ -450,6 +518,7 @@ class Module:
             return OK
 
     def change_mode(self, mode) -> Answer:
+        """Take Production or Maintenance while waiting; Maintenance frees the occupation."""
         with self._lock:
             try:
                 mode = UnitMode(int(mode))
@@ -477,6 +546,7 @@ class Module:
     # --- driven by the controller's loop -------------------------------------------------
 
     def poll(self):
+        """Poll skills and children, advancing orderly stopping when work has finished."""
         with self._lock:
             for skill in self.skills.values():
                 skill.poll()
@@ -488,6 +558,7 @@ class Module:
     # --- internals -----------------------------------------------------------------------
 
     def _continue_stopping(self):
+        """Start the Stopping procedure after all skills finish and children stop or abort."""
         if self._stopping_procedure_started:
             return
         if any(s.active for s in self.skills.values()):
@@ -498,10 +569,12 @@ class Module:
         self._run_procedure(self._stopping, self._stop_done)
 
     def _run_procedure(self, procedure, then):
+        """Invoke a procedure with a run-scoped callback that ignores stale completions."""
         self._procedure_run += 1
         run = self._procedure_run
 
         def done(ok, error=ErrorID.NONE):
+            """Ignore stale procedure completions and apply current results under the shared lock."""
             with self._lock:
                 if run == self._procedure_run:
                     then(ok, ErrorID(error))
@@ -509,6 +582,7 @@ class Module:
         procedure(done)
 
     def _reset_done(self, ok, error):
+        """Finish Resetting as Idle or return to Stopped on failure; reset eligible children on success."""
         if self.state != ModuleState.RESETTING:
             return
         if not ok:
@@ -521,16 +595,44 @@ class Module:
                 child.reset()
         self._notify()
 
+    def _hold_done(self, ok, error):
+        """Finish Holding as Held, or abort if the pause procedure failed."""
+        if self.state != ModuleState.HOLDING:
+            return
+        if not ok:
+            log.error("%s: holding failed (%s)", self.name, ErrorID(error or ErrorID.PROCEDURE_FAILED).name)
+            self.fail(error or ErrorID.PROCEDURE_FAILED)
+            return
+        self._set(ModuleState.HELD)
+        self._notify()
+
+    def _unhold_done(self, ok, error):
+        """Resume execution and held children, or abort if resuming failed."""
+        if self.state != ModuleState.UNHOLDING:
+            return
+        if not ok:
+            log.error("%s: unholding failed (%s)", self.name, ErrorID(error or ErrorID.PROCEDURE_FAILED).name)
+            self.fail(error or ErrorID.PROCEDURE_FAILED)
+            return
+        self._set(ModuleState.EXECUTE)
+        for child in self.children:
+            if child.state == ModuleState.HELD:
+                child.unhold()
+        self._notify()
+
     def _stop_done(self, ok, error):
+        """Finish Stopping as Stopped, preserving a procedure failure as the module error."""
         if self.state != ModuleState.STOPPING:
             return
         self._set(ModuleState.STOPPED, ErrorID.NONE if ok else (error or ErrorID.PROCEDURE_FAILED))
         self._notify()
 
     def _occupation_changed(self, occupied):
+        """Notify listeners after an occupation change."""
         self._notify()
 
     def _set(self, state, error=None):
+        """Update module state and optional error, logging transitions."""
         if error is not None:
             self.error = ErrorID(error)
         if state != self.state:
@@ -539,6 +641,7 @@ class Module:
         self.state = state
 
     def _notify(self):
+        """Notify listeners of the current module state and occupation."""
         for listener in list(self.listeners):
             try:
                 listener(self)
@@ -547,4 +650,5 @@ class Module:
 
 
 def make_lock():
+    """Create the reentrant lock shared by modules, skills and the coordinator."""
     return threading.RLock()
