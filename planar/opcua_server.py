@@ -16,9 +16,10 @@ generated module's does (the lab's synchronous skill call: the DMP calls an acti
 answer): Accepted, and the run's ErrorID (0 when it succeeded).
 
 Method calls run the controller's code in a worker thread, so a plan being made never holds up
-the server. Variables are refreshed from the controller every 50 ms and written when they change,
-and once more before a method answers: a client that reads State after Start sees Running, never
-the Succeeded of the run before.
+the server, and a client's calls run beside each other: a move that waits holds up no other call.
+Variables are refreshed from the controller every 50 ms and written when they change, and once more
+before a method answers: a client that reads State after Start sees Running, never the Succeeded of
+the run before.
 """
 
 import asyncio
@@ -27,12 +28,41 @@ import math
 import time
 
 from asyncua import Server, ua
+from asyncua.server.uaprocessor import UaProcessor
+from asyncua.ua.ua_binary import nodeid_from_binary
 
 from .statemachines import ErrorID, SkillState
 
 log = logging.getLogger(__name__)
 
 NAMESPACE = "urn:aau:smartproductionlab:planar"
+_CALL = ua.ObjectIds.CallRequest_Encoding_DefaultBinary
+
+
+def _calls_beside_each_other():
+    """
+    asyncua answers a connection's requests one after the other, so a method that takes long holds up
+    every other request of that client. With answer_when_done a move answers when it has arrived, and
+    one that waits for another shuttle to leave would hold up the very call that sends that one away
+    (the DMP calls all shuttles over one session). So each method call runs in a task of its own; an
+    answer carries its request's id, their order does not matter (OPC UA Part 4: a server may answer
+    out of order).
+    """
+    if getattr(UaProcessor, "_calls_beside", False):
+        return
+    in_turn = UaProcessor.process_message
+
+    async def process_message(self, seqhdr, body):
+        if nodeid_from_binary(body.copy()).Identifier != _CALL:
+            return await in_turn(self, seqhdr, body)
+        running = self.__dict__.setdefault("_calls", set())
+        task = asyncio.create_task(in_turn(self, seqhdr, body))
+        running.add(task)
+        task.add_done_callback(running.discard)
+        return True
+
+    UaProcessor.process_message = process_message
+    UaProcessor._calls_beside = True
 
 
 def _argument(name, type_id, description=""):
@@ -69,6 +99,7 @@ class OpcUaServer:
         self._refreshing = asyncio.Lock()
 
     async def init(self):
+        _calls_beside_each_other()
         self.server = Server()
         await self.server.init()
         self.server.set_endpoint(self.endpoint)

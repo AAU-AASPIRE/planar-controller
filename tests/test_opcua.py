@@ -27,6 +27,65 @@ def test_a_start_answers_when_its_run_has_ended_where_asked():
     asyncio.run(_move_over_opc_ua(answer_when_done=True))
 
 
+def test_a_move_that_waits_does_not_hold_up_the_call_that_clears_its_way():
+    asyncio.run(_a_waiting_move_and_the_one_it_waits_for())
+
+
+async def _a_waiting_move_and_the_one_it_waits_for():
+    """Both over one session, as the DMP calls: the first waits for a place the second's shuttle stands in."""
+    sim = SimDriver(SIM, {1: (0.06, 0.06, 0.0), 2: (0.66, 0.06, 0.0)})
+    ctl = PlanarController(sim, [1, 2])
+    ctl.coordinator.on_tick.insert(0, lambda: sim.advance(time.monotonic()))
+    endpoint = f"opc.tcp://127.0.0.1:{free_port()}/"
+    server = OpcUaServer(ctl, endpoint, answer_when_done=True)
+    await server.init()
+    ctl.start()
+    serving = asyncio.create_task(server.run())
+    try:
+        await asyncio.sleep(0.5)
+        async with Client(endpoint, timeout=8, watchdog_intervall=30) as client:
+            ns = await client.get_namespace_index(NAMESPACE)
+
+            async def call(names, method, *args):
+                node = await client.nodes.objects.get_child([f"{ns}:{n}" for n in names])
+                out = await node.call_method(f"{ns}:{method}", *args)
+                return out[0], ErrorID(out[1])
+
+            async def state(name):
+                node = await client.nodes.objects.get_child([f"{ns}:{n}" for n in (name, "Module", "State")])
+                return await node.read_value()
+
+            async def until(name, value):
+                for _ in range(200):
+                    if await state(name) == int(value):
+                        return
+                    await asyncio.sleep(0.05)
+                raise AssertionError(f"{name} did not reach {value.name}")
+
+            text = lambda s: ua.Variant(s, ua.VariantType.String)
+            mm = lambda v: ua.Variant(float(v), ua.VariantType.Double)
+            await call(("PlanarTable", "Module"), "Reset", text("line"))
+            await until("PlanarTable", ModuleState.IDLE)
+            await call(("PlanarTable", "Module"), "Start", text("line"))
+            for n in (1, 2):
+                await until(f"PlanarShuttle{n}", ModuleState.EXECUTE)
+                assert await call((f"PlanarShuttle{n}", "Occupation"), "Occupy", text(f"unit{n}")) == (True, ErrorID.NONE)
+
+            def move(n, x, y):
+                return call((f"PlanarShuttle{n}", "Skills", "MoveToPosition"), "Start", text(f"unit{n}"), mm(x), mm(y), mm(0))
+            waiting = asyncio.create_task(move(1, 660, 60))
+            await asyncio.sleep(1.0)
+            assert not waiting.done()                                            # shuttle 2 stands there
+            t0 = time.monotonic()
+            assert await state("PlanarShuttle1") == int(ModuleState.EXECUTE)     # the session still answers
+            assert time.monotonic() - t0 < 1.0
+            assert await move(2, 900, 660) == (True, ErrorID.NONE)
+            assert await waiting == (True, ErrorID.NONE)
+    finally:
+        serving.cancel()
+        ctl.shutdown()
+
+
 async def _move_over_opc_ua(answer_when_done=False):
     sim = SimDriver(SIM, {1: (0.06, 0.06, 0.0), 2: (0.90, 0.66, 0.0)})
     ctl = PlanarController(sim, [1, 2])
