@@ -4,6 +4,7 @@ import logging
 import math
 
 from .coordinator import Coordinator, Pose
+from .driver import HOVER_Z_M, Z_RANGE_M
 from .statemachines import OK, ErrorID, Module, ModuleState, Parameter, Procedure, SkillBody, make_lock, refuse
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,40 @@ class MoveToPosition(SkillBody):
         self.coordinator.abort(self.xid)
 
 
+class Land(SkillBody):
+    """Set the shuttle down on the table where it stands (planar.height), so that what it carries rests on what
+    stands under it there (a scale's pedestal under the filling needle); its height (mm, 0) the result."""
+    PARAMETERS = []
+    RESULTS = ["Z"]
+
+    def __init__(self, coordinator, xid):
+        self.coordinator = coordinator
+        self.xid = xid
+
+    def begin(self, values, finished):
+        error = self.coordinator.land(self.xid, lambda ok, error, _: finished(ok, error, self._height()))
+        if error != ErrorID.NONE:
+            finished(False, error)
+
+    def _height(self):
+        r = self.coordinator.driver.read().get(self.xid)
+        return {"Z": round(r.z * 1000.0, 3) if r is not None else 0.0}
+
+    def abort(self):
+        self.coordinator.height.cancel(self.xid)
+
+
+class Levitate(Land):
+    """Lift the shuttle off the table to height Z (mm; the lab's S3 xbots at most 4), or change its height."""
+    PARAMETERS = [Parameter("Z", Z_RANGE_M[0] * 1000.0, Z_RANGE_M[1] * 1000.0, HOVER_Z_M * 1000.0, "mm")]
+
+    def begin(self, values, finished):
+        error = self.coordinator.levitate(self.xid, lambda ok, error, _: finished(ok, error, self._height()),
+                                          z=values["Z"] / 1000.0)
+        if error != ErrorID.NONE:
+            finished(False, error)
+
+
 class PlanarController:
     """Wire table and shuttle state machines to a selectable shared coordinator."""
     def __init__(self, driver, shuttle_ids, *, table_name="PlanarTable", shuttle_name="PlanarShuttle{}",
@@ -91,6 +126,8 @@ class PlanarController:
                              parent=self.table)
             shuttle.add_skill("MoveToPosition", MoveToPosition.PARAMETERS, MoveToPosition.RESULTS,
                               MoveToPosition(self.coordinator, xid))
+            shuttle.add_skill("Land", Land.PARAMETERS, Land.RESULTS, Land(self.coordinator, xid))
+            shuttle.add_skill("Levitate", Levitate.PARAMETERS, Levitate.RESULTS, Levitate(self.coordinator, xid))
             self.shuttles[xid] = shuttle
 
         self.coordinator.on_tick.append(self.table.poll)

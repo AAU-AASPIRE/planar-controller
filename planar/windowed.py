@@ -40,6 +40,7 @@ import math
 
 from .planned import (INF, MARGIN_S, STATIC_S, Executor, Planner, Request, Reservations, Step, Timeline,
                       Timing)
+from .height import HeightMoves
 from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
@@ -125,6 +126,7 @@ class WindowedTable:
         self.joint_stats = {"joint": 0, "fallback": 0, "nodes": 0}
         self.events = []
         self.executor = Executor(graph, driver, timing, self._event)
+        self.height = HeightMoves(driver)  # landings and levitations under way
         self.connected = False
         self.xids = []
         self.goals = {}            # xid: [place, finished, since when it had no route (None: it has one)]
@@ -165,8 +167,10 @@ class WindowedTable:
         place = self.graph.place_at(target.x, target.y)
         if place is None:
             return ErrorID.OUT_OF_RANGE
-        if xid in self.goals:
+        if xid in self.goals or xid in self.height.going:
             return ErrorID.BUSY
+        if self._landed(xid):
+            return ErrorID.XBOT_LANDED
         self.goals[xid] = [place, finished, None, heading, tuple(then)]
         self._next = -INF                          # routed at the next tick
         return ErrorID.NONE
@@ -177,14 +181,36 @@ class WindowedTable:
         ahead are taken; ``aside``: places to wait on should it stand on another station's dock with no
         place of the queue free (no holding one station while waiting for another). ``finished(ok, error,
         None)`` once at the dock. ``then``: the stations after (``submit``)."""
-        if xid in self.goals:
+        if xid in self.goals or xid in self.height.going:
             return ErrorID.BUSY
         if any(p not in self.graph.places for p in chain):
             return ErrorID.OUT_OF_RANGE
+        if self._landed(xid):
+            return ErrorID.XBOT_LANDED
         self.goals[xid] = [chain[0], finished, None, None, tuple(then)]
         self.visits[xid] = (tuple(chain), tuple(a for a in aside if a in self.graph.places))
         self._next = -INF
         return ErrorID.NONE
+
+    def land(self, xid, finished):
+        """Set the shuttle down where it stands (``planar.height``): one with no goal and standing still;
+        ``finished(ok, error, None)`` once landed."""
+        return self._height(xid, True, None, finished)
+
+    def levitate(self, xid, finished, z=None):
+        """Lift the shuttle off the table, to height ``z`` (m; None: the hover height), or change its height;
+        ``finished(ok, error, None)`` once there."""
+        return self._height(xid, False, z, finished)
+
+    def _height(self, xid, land, z, finished):
+        track = self.executor.tracks.get(xid)
+        if xid in self.goals or (track is not None and track.running):
+            return ErrorID.BUSY
+        return self.height.start(xid, land, z, finished, self._now, self.driver.read().get(xid))
+
+    def _landed(self, xid):
+        r = self.driver.read().get(xid)
+        return r is not None and r.landed
 
     def cancel(self, xid):
         """Its goal dropped (not finished): it stands where its move in flight ends."""
@@ -195,6 +221,7 @@ class WindowedTable:
 
     def tick(self, now):
         self._now = now
+        self.height.tick(now)
         self.executor.tick(now)
         if self.executor.refused:                  # a turn the table refused: not planned there again
             for xid, spot in self.executor.refused.items():

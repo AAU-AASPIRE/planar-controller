@@ -12,6 +12,7 @@ from .driver import DriverError
 from .layout import (ANGLE_TOLERANCE_RAD, EXACT_M, POSITION_TOLERANCE_M, angle_difference, hull,
                      is_square_aligned, overlap, steps_from, wrap_angle)
 from .lines import LineError, Lines
+from .height import HeightMoves
 from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ class Agent:
         self.footprint = frozenset()
         self.home = None
         self.pinned = False        # the planner may not push it (pin(); or as pinned_by() says)
+        self.landed = False        # set down on the table (planar.height): a wall until levitated
         self.fault = None
         self.task = None
         self.motion = None
@@ -169,6 +171,7 @@ class Coordinator:
                  line_source=None, zones=()):
         """Configure the driver, clock, routing constraints and SI motion limits."""
         self.driver = driver
+        self.height = HeightMoves(driver)  # landings and levitations under way
         if not (0 < speed < math.inf and 0 < accel < math.inf):
             raise ValueError(f"the speed and acceleration must be more than 0, not {speed:g} m/s, {accel:g} m/s^2")
         self.speed, self.accel = speed, accel  # m/s, m/s^2: every xbot's moves at most (set_speed)
@@ -265,6 +268,7 @@ class Coordinator:
                     readings = None
                 if readings is not None:
                     self._update(readings, now)
+                    self.height.tick(now)
                     if self.zones and now - self._zones_read_at >= ZONE_READ_S:
                         self._read_zones(now)
                     if self._flyways_read_at is None or now - self._flyways_read_at >= FLYWAY_READ_S:
@@ -402,6 +406,10 @@ class Coordinator:
         if error != ErrorID.NONE:
             return error
         agent = self.agents[xid]
+        if xid in self.height.going:
+            return ErrorID.BUSY
+        if agent.landed:
+            return ErrorID.XBOT_LANDED
         if agent.task is not None and not agent.task.internal:
             return ErrorID.BUSY
         if not is_square_aligned(target.rz) and self.layout.spot_at(target.x, target.y, EXACT_M) is None:
@@ -451,7 +459,8 @@ class Coordinator:
 
     def _turned_wrong(self, agent):
         """Whether an xbot differs from the configured idle orientation."""
-        return (self.idle_rz is not None and agent.pose is not None
+        return (self.idle_rz is not None and agent.pose is not None and not agent.landed
+                and agent.xid not in self.height.going
                 and angle_difference(agent.pose.rz, self.idle_rz) >= ANGLE_TOLERANCE_RAD)
 
     def _turn_idle(self, agent):
@@ -493,6 +502,25 @@ class Coordinator:
         for agent in self.agents.values():
             agent.task, agent.paused_at = None, None
             self._clear_motion(agent)
+
+    def land(self, xid, finished) -> ErrorID:
+        """Set the xbot down where it stands (``planar.height``): one with no task, standing still;
+        ``finished(ok, error, None)`` once landed. Landed, the planner leaves it where it is."""
+        return self._height(xid, True, None, finished)
+
+    def levitate(self, xid, finished, z=None) -> ErrorID:
+        """Lift the xbot off the table, to height ``z`` (m; None: the hover height), or change its height."""
+        return self._height(xid, False, z, finished)
+
+    def _height(self, xid, land, z, finished):
+        with self.lock:
+            agent = self.agents.get(xid)
+            if agent is None or not agent.present:
+                return ErrorID.XBOT_NOT_DETECTED
+            if (agent.task is not None and not agent.task.internal) or agent.motion is not None or agent.ops:
+                return ErrorID.BUSY
+            r = self.driver.read().get(xid)
+            return self.height.start(xid, land, z, finished, self.clock(), r)
 
     def pin(self, xid, pinned=True):
         """Whether the planner must leave the xbot where it is (without pinned_by)."""
@@ -863,6 +891,7 @@ class Coordinator:
                 continue
             agent.pose = Pose(r.x, r.y, r.rz)
             agent.state, agent.detail = r.state, r.detail
+            agent.landed = getattr(r, "landed", False)
             if r.state == "fault" and agent.fault is None:
                 log.error("xbot %d: %s", xid, r.detail)
                 self._fail(agent, ErrorID.XBOT_FAULT)
@@ -1351,7 +1380,8 @@ class Coordinator:
 
     def _is_mover(self, agent):
         """Whether the xbot may participate in grid planning."""
-        if not agent.present or agent.fault or agent.cell is None or agent.in_macro:
+        if not agent.present or agent.fault or agent.cell is None or agent.in_macro or agent.landed \
+                or agent.xid in self.height.going:
             return False
         if agent.cell in self._closed_cells():
             return False  # fenced in
