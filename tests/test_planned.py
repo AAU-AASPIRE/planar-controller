@@ -414,6 +414,21 @@ def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_withou
             assert planner.expanded == before
 
 
+def test_a_goal_only_got_to_over_another_station_s_dock_is_given_up_without_a_search():
+    """Stoppering at N1 between Capping's and Inspection's docks: nobody drives over those, so its dock is out of
+    reach on an empty table too, which is seen without expanding a state (each plan searched its whole limit)."""
+    from planar.autolayout import lay_out
+    from planar.layout import Layout
+    from planar.planned import Reservations, layout_of
+    spec = lay_out(Layout(3, 4), {"Infeed": (120, 120, None), "Outfeed": (600, 120, None), "Stoppering": (120, 900, 0),
+                                  "Capping": (360, 840, 0), "Filling": (60, 360, 90), "Inspection": (120, 600, 90),
+                                  "Stoppering2": (660, 360, -90)}, 2).spec
+    planner = Planner(RouteGraph(layout_of(spec), spec))
+    assert planner._route(Request(1, 0, "D:Filling", 90.0, [], end="Stoppering"), Reservations(), "D:Stoppering") is None
+    assert planner.expanded == 0
+    assert planner._route(Request(1, 0, "D:Filling", 90.0, [], end="Stoppering2"), Reservations(), "D:Stoppering2")
+
+
 def test_in_its_station_s_queue_a_shuttle_bound_further_up_it_moves_only_up_the_queue():
     """sim-full-centred-straight, the Infeed's queue along the bottom: a shuttle on its 4th place sent to the
     3rd, which another leaves only later, waits where it is and moves up one place, not out round the middle
