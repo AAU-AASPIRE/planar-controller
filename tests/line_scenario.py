@@ -179,14 +179,22 @@ class ProductAgent:
         """Occupy a shuttle, execute a product's route and release station and shuttle ownership."""
         self.report.products.append(product)
         session = str(uuid.uuid4())
-        product.shuttle = await self.occupy(opc, session)
-        holding = None
+        # The first station before the shuttle, as the executor claims them together: a shuttle held while it
+        # waits for the Infeed could stand on the Outfeed, which the products ahead wait for.
+        await self.stations[ROUTE[0]].acquire()
+        holding = ROUTE[0]
+        try:
+            product.shuttle = await self.occupy(opc, session)
+        except BaseException:
+            self.stations[holding].release()
+            raise
         try:
             i = 0
             while i < len(ROUTE):
                 station = ROUTE[i]
-                await self.stations[station].acquire()
-                ok = await self.move(opc, product, session, station, leaving=holding)
+                if station != holding:
+                    await self.stations[station].acquire()
+                ok = await self.move(opc, product, session, station, leaving=holding if station != holding else None)
                 holding = station
                 if not ok:
                     product.outcome = f"move to {station} failed"
