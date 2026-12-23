@@ -18,7 +18,7 @@ What is given and what is chosen:
 
 They are chosen so that nobody standing where the layout says to stand is in anybody's way: from every station there is
 a way to every other, its turn included, with a shuttle on every other dock, queue place and waiting place (a
-*well-formed* infrastructure: Cap, Vokrinek and Kleiner 2015). Where the stations stand too close for that, a way that
+*well-formed* infrastructure: Cap, Vokrinek and Kleiner 2015), and from every waiting place to every station. Where the stations stand too close for that, a way that
 is shut only while another station's dock is taken comes before one shut by a shuttle that waits: a dock frees by itself.
 Of the choices as good, the one with the least travel, summed over all pairs of stations, is taken. It is a good start,
 not the best there is: neither the product's sequence nor the traffic is looked at, which a simulation can do from here.
@@ -115,6 +115,11 @@ def assess(graph: RouteGraph, shuttles: int | None = None) -> list[str]:
                 ways.trips(a, ways.taken([v for n, v in docks.items() if n != d] + places)))]
             found.append(f"from {a} to {named(shut - never)} a shuttle waits until "
                          f"{' or '.join(keeps) + ' is' if keeps else 'the docks on its way are'} free")
+    for b in graph.buffers:
+        shut = set(docks) - ways.onward(b, ways.taken(places))
+        if shut:
+            x, y = _mm(graph.places[b])
+            found.append(f"from the waiting place at ({x:g}, {y:g}) mm there is no way to {', '.join(sorted(shut))}")
     infeed = graph.stations.get(INFEED)
     if shuttles and infeed is not None and 1 + len(infeed.queue) < shuttles:
         found.append(f"{INFEED}: room for {1 + len(infeed.queue)} shuttles, there are {shuttles}")
@@ -203,7 +208,9 @@ def _waiting(ways, queue, count) -> tuple[float, tuple]:
     for _ in range(count):
         options = [(_cost(ways, queue, chosen + (n,)), _far(graph, n), n) for n in sorted(_slots(graph).values())
                    if n not in queue and n not in chosen]
-        least = min(options, default=None)
+        # never one it could not leave again (behind the queue: nobody drives over its places)
+        least = next((o for o in sorted(options) if len(ways.onward(o[2], ways.taken([*queue, *chosen, o[2]]), queue))
+                      == len(graph.stations)), None)
         if least is None or least[0] >= cost + DOCK_SHUT_S:      # it would shut a way: rather one fewer
             break
         cost, chosen = least[0], chosen + (least[2],)
@@ -258,17 +265,29 @@ class _Ways:
         """{station: s} from this station's dock to the others (to the end of the Infeed's ``queue``, of their own
         else), a shuttle standing on every ``taken`` slot but where it starts and where it goes, turned as the dock
         there wants; the ones it cannot get to missing."""
+        st = self.graph.stations[station]
+        goals = {place: name for place, name in self._ends(queue).items() if name != station}
+        return self._search(st.dock, [heading(st.rz)] if st.rz is not None else range(len(HEADINGS)), taken, goals)
+
+    def onward(self, place, taken, queue=None) -> set:
+        """The stations a shuttle gets to from this place whichever way it stands turned, one standing on every
+        ``taken`` slot but where it starts and where it goes."""
+        goals = self._ends(queue)
+        return set.intersection(*(set(self._search(place, [h], taken, goals)) for h in range(len(HEADINGS))))
+
+    def _ends(self, queue) -> dict:
+        """{where a way to it ends: station}: the end of its queue (the Infeed's: ``queue`` if given), else its dock."""
+        ends = {}
+        for name, st in self.graph.stations.items():
+            line = tuple(queue) if queue is not None and name == INFEED else st.queue
+            ends[line[-1] if line else st.dock] = name
+        return ends
+
+    def _search(self, start, begin, taken, goals) -> dict:
         g = self.graph
-        st = g.stations[station]
-        goals = {}
-        for name, other in g.stations.items():
-            if name != station:
-                line = tuple(queue) if queue is not None and name == INFEED else other.queue
-                goals[line[-1] if line else other.dock] = name
-        others = taken & ~self.cells[st.dock]
-        begin = [heading(st.rz)] if st.rz is not None else range(len(HEADINGS))
-        best = {(st.dock, h): 0.0 for h in begin}
-        heap = [(0.0, st.dock, h) for h in begin]
+        others = taken & ~self.cells[start]
+        best = {(start, h): 0.0 for h in begin}
+        heap = [(0.0, start, h) for h in begin]
         found = {}
         while heap and len(found) < len(goals):
             t, here, h = heapq.heappop(heap)

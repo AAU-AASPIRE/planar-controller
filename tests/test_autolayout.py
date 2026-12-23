@@ -63,6 +63,18 @@ def test_a_flyway_missing_from_the_table_is_gone_round_or_what_it_blocks_is_said
     assert any("Infeed while shuttles stand on the queue's" in p for p in laid.problems)
 
 
+def test_a_shuttle_gets_away_again_from_every_waiting_place():
+    # the queue of four closes off the flyway beside Stoppering2: nobody drives over a queue's places
+    laid = lay_out(TABLE, {"Infeed": LAB["Infeed"], "Outfeed": LAB["Outfeed"], "Stoppering": (360, 900, 0),
+                           "Capping": (120, 840, 0), "Filling": (660, 360, -90), "Inspection": (600, 600, -90),
+                           "Stoppering2": (60, 600, 90)}, 4)
+    assert len(laid.spec["buffers"]) == 3 and not any("waiting place at" in p for p in laid.problems)
+    laid.spec["buffers"] = [[60, 300]]
+    laid.spec["stations"]["Infeed"]["queue"] = [[180, 300], [180, 420], [300, 420]]
+    assert any(p.startswith("from the waiting place at (60, 300) mm there is no way to Capping, Filling")
+               for p in assess(graph(laid), 4))
+
+
 def test_a_hand_made_layout_is_assessed_too():
     """lab-places of 21 Dec: a shuttle at the Infeed gets out only while the dock beside it is free."""
     spec = json.loads((ROUTES / "lab-places.json").read_text(encoding="utf-8"))
