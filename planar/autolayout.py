@@ -11,7 +11,8 @@ act on. Points in mm, headings in degrees.
 What is given and what is chosen:
 
 * **Docks** are given: a station's dock is the point its module works at. A point off the table, in front of a flyway
-  that has a station already, or overlapping another dock is left out, and why is said.
+  that has a station already, or overlapping another dock is left out, and why is said. So is one that shuts a station in,
+  or is shut in itself: nobody drives over another station's dock, so between two others in a corner none may get there.
 * **Waiting places** (``buffers``) are chosen: where a shuttle stands out of the way while its next station is taken, and
   an empty one until it is loaded. Any shuttle may stand on any of them, and leave in any order.
 * **A queue at the Infeed** only where there are too few waiting places for every shuttle to stand somewhere: as short as
@@ -70,14 +71,14 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "",
         raise LineError(f"no {INFEED} on the table: {left_out.get(INFEED, 'no station of that name')}")
     if len(docks) < 2:
         raise LineError("a layout needs at least two stations on the table")
-    links = {name: _beside(table, name, docks, REACH_MM, across=True) for name in docks}
-    for name in [n for n, slots in links.items() if not slots and n != INFEED]:
+    for name in [n for n in docks if n != INFEED and not _beside(table, n, docks, REACH_MM, across=True)]:
         left_out[name] = "no free slot beside its point: a shuttle can neither get there nor leave"
-        del docks[name], links[name]
-    spec = {"comment": comment or "Laid out by planar.autolayout from where the stations are.",
-            "variant": "laid out automatically", "free": True, "fine": True,
-            "table": {"cols": table.cols, "rows": table.rows, "holes": sorted([c, r] for c, r in table.holes)},
-            "stations": {name: {"dock": list(d), "entry": links[name], "exit": links[name]} for name, d in docks.items()}}
+        del docks[name]
+    if _shut_in(table, docks):
+        docks = _open(table, docks, left_out)
+        if len(docks) < 2:
+            raise LineError(f"no station that a shuttle gets to from the {INFEED}")
+    spec = _spec(table, docks, comment)
     graph = RouteGraph(table, spec)                     # every free slot a place, to choose from
     ways, unserved = _Ways(graph), []
     if service is not None:
@@ -105,7 +106,11 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "",
         if "entry" in st:
             st["entry"] = [p for p in st["entry"] if p not in mm(queue)]
     spec["buffers"] = mm(waiting)
-    return LaidOut(spec, left_out, assess(RouteGraph(table, spec), shuttles) + unserved)
+    try:
+        graph = RouteGraph(table, spec)
+    except LineError as e:                              # the queue for so many closes a station off
+        raise LineError(f"no room on the table for {shuttles} shuttles beside the stations ({e})") from None
+    return LaidOut(spec, left_out, assess(graph, shuttles) + unserved)
 
 
 def _choose(table, ways, docks, shuttles) -> tuple[tuple, tuple]:
@@ -185,6 +190,41 @@ def _docks(table, stations) -> tuple[dict, dict]:
             continue
         docks[name] = (x, y, None if rz is None else float(rz))
     return docks, left_out
+
+
+def _spec(table, docks, comment="") -> dict:
+    """The route layout of these docks alone: every free slot beside a dock a way in and out, nobody waiting anywhere."""
+    links = {name: _beside(table, name, docks, REACH_MM, across=True) for name in docks}
+    return {"comment": comment or "Laid out by planar.autolayout from where the stations are.",
+            "variant": "laid out automatically", "free": True, "fine": True,
+            "table": {"cols": table.cols, "rows": table.rows, "holes": sorted([c, r] for c, r in table.holes)},
+            "stations": {name: {"dock": list(d), "entry": links[name], "exit": links[name]} for name, d in docks.items()}}
+
+
+def _shut_in(table, docks) -> list:
+    """The stations with no way from the Infeed or none back to it, even with no other shuttle on the table."""
+    ways = _Ways(RouteGraph(table, _spec(table, docks), check=False))
+    there = ways.trips(INFEED, 0)
+    return [n for n in docks if n != INFEED and (n not in there or INFEED not in ways.trips(n, 0))]
+
+
+def _open(table, docks, left_out) -> dict:
+    """The docks without those that shut one given before them in, or are shut in by them; why goes to ``left_out``."""
+    kept = {INFEED: docks[INFEED]}
+    for name, dock in docks.items():
+        if name == INFEED:
+            continue
+        shut = _shut_in(table, {**kept, name: dock})
+        if not shut:
+            kept[name] = dock
+        elif name in shut:
+            by = [o for o in kept if o != INFEED and name not in _shut_in(
+                table, {**{n: d for n, d in kept.items() if n != o}, name: dock})]
+            left_out[name] = (f"shut in by {' and '.join(by) or 'the other docks'}: a shuttle can neither get there nor "
+                              "leave, as none drives over another station's dock")
+        else:
+            left_out[name] = f"it would shut {' and '.join(shut)} in: no shuttle could get there or leave"
+    return kept
 
 
 def _beside(table, name, docks, reach, across=False) -> list:

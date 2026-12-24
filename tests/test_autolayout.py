@@ -56,6 +56,27 @@ def test_a_station_that_cannot_be_served_is_left_out_and_why_is_said():
         lay_out(TABLE, {**LAB, "Infeed": (-370, 120, None)})
 
 
+def test_a_station_two_others_shut_in_is_not_laid_out_and_the_first_given_stays():
+    """N1 between W3 and N2, modules that reach 60 and 120 mm: nobody drives over their docks, so none gets to N1's (a
+    simulated line kept it, and its first vial waited at the Infeed for ever: 24 Dec 2026)."""
+    ends = {"Infeed": LAB["Infeed"], "Outfeed": LAB["Outfeed"]}
+    corner, beside = (120, 900, 0), {"Capping": (120, 600, 90), "Inspection": (360, 840, 0)}
+    laid = lay_out(TABLE, {**ends, **beside, "Filling": corner}, 1)
+    assert set(laid.spec["stations"]) == {*ends, *beside} and laid.problems == []
+    assert laid.left_out["Filling"].startswith("shut in by Capping and Inspection: ")
+    laid = lay_out(TABLE, {**ends, "Filling": corner, **beside}, 1)               # there first: the last one is left out
+    assert set(laid.spec["stations"]) == {*ends, "Filling", "Capping"}
+    assert laid.left_out == {"Inspection": "it would shut Filling in: no shuttle could get there or leave"}
+
+
+def test_too_many_shuttles_for_the_table_are_said_to_be():
+    stations = {**LAB, "Scrap": (600, 840, None), "Filling": (60, 600, 90), "Stoppering": (360, 900, 0),
+                "Capping": (120, 360, 90), "Stoppering2": (600, 600, -90), "Inspection": (600, 360, -90)}
+    stations.pop("Infeed")
+    with pytest.raises(LineError, match="no room on the table for 7 shuttles"):
+        lay_out(TABLE, {"Infeed": LAB["Infeed"], **stations, "Inspection2": (120, 840, 0)}, 7)
+
+
 def test_a_flyway_missing_from_the_table_is_gone_round_or_what_it_blocks_is_said():
     laid = lay_out(Layout(3, 4, holes=frozenset({(1, 2)})), LAB)
     assert laid.spec["table"]["holes"] == [[1, 2]] and laid.problems == []

@@ -152,7 +152,7 @@ class RouteGraph:
     layout does not fit the table or a station cannot be reached from another.
     """
 
-    def __init__(self, layout, spec):
+    def __init__(self, layout, spec, check=True):
         if isinstance(spec, str):
             spec = load_spec(spec)
         # fine (free mode): cells half an xbot wide (``layout`` then), so that a dock or a queue place may
@@ -272,7 +272,8 @@ class RouteGraph:
         for edges in self.out.values():
             for e in edges:
                 self.reverse[e.to].append(e)
-        self._check_reachable()
+        if check:
+            self._check_reachable()
         self._dist_cache = {}
 
     # building
