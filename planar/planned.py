@@ -140,7 +140,9 @@ class RouteGraph:
          "turnSpots": [[x, y], ...],                         # flyway centres
          "unused": [[c, r], ...],                            # flyways left out (the table has them)
          "stations": {"<name>": {"dock": [x, y, rz], "queue": [[x, y], ...],   # next to the dock first
-                                 "entry": [[x, y], ...], "exit": [[x, y], ...]}}}
+                                 "entry": [[x, y], ...], "exit": [[x, y], ...]}},
+         "buffers": [[x, y], ...],                           # free slots to wait on
+         "service": [x, y]}                                  # the free slot where a person takes a shuttle off
 
     ``unused``: flyways (column, row) the planner leaves out though the table has them (not ``holes``): no
     slot, turn spot or waiting place there, and no station or lane may lie in them; the shuttles go round.
@@ -167,7 +169,7 @@ class RouteGraph:
         self._owner = {}       # slot: the place that has it (lanes, queues, docks)
         self.free = bool(spec.get("free", False))
         unknown = set(spec) - {"lanes", "turnSpots", "stations", "comment", "table", "free", "buffers", "variant",
-                               "turnBlocking", "straight", "unused", "fine"}
+                               "turnBlocking", "straight", "unused", "fine", "service"}
         # a turn whose square holds another station's dock or queue is planned this much longer (s): the
         # planner turns there only where it clearly pays (that station is blocked meanwhile)
         self.turn_blocking = float(spec.get("turnBlocking", 0.0))
@@ -249,6 +251,11 @@ class RouteGraph:
             if name is None or self.places[name].kind != "slot":
                 raise LineError(f"buffers: {self._mm(x, y)} is not a free slot")
             self.buffers.append(name)
+        self.service = None                          # where a person takes a shuttle off the table and puts it back
+        for x, y in _points([spec["service"]] if spec.get("service") else [], "service", 0):
+            self.service = self._by_xy.get(self._xy_key(x, y))
+            if self.service is None or self.places[self.service].kind != "slot" or self.service in self.buffers:
+                raise LineError(f"service: {self._mm(x, y)} is not a free slot of its own")
         # each turn spot: the stations whose dock or queue its square holds
         station_of_cell = {c: p.station for p in self.places.values() if p.kind in ("dock", "queue") for c in p.cells}
         self.spot_stations = {p.name: frozenset(station_of_cell[c] for c in p.cells if c in station_of_cell)

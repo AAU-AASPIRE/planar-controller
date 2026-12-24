@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from planar.autolayout import assess, lay_out, main, standing
+from planar.autolayout import assess, lay_out, main, picture, standing
 from planar.layout import Layout
 from planar.lines import LineError
 from planar.planned import Planner, Request, Reservations, RouteGraph, layout_of
@@ -155,3 +155,20 @@ def test_no_waiting_place_is_in_the_way_from_the_queue_onto_the_dock():
     assert not any("queue" in p and "in the way" in p for p in laid.problems)
     laid.spec["stations"]["Infeed"]["queue"], laid.spec["buffers"] = [[420, 180]], [[420, 60]]
     assert "the waiting place at (420, 60) mm is in the way of the Infeed's queue" in assess(graph(laid), 6)
+
+
+@pytest.mark.parametrize("point", [(690, 420), (60, 660), (360, 480)])
+def test_a_place_for_service_is_near_its_point_nobody_waits_there_and_a_shuttle_on_it_shuts_no_way(point):
+    laid = lay_out(TABLE, LAB, 3, service=point)
+    there = laid.spec["service"]
+    assert math.dist(there, point) <= 180 and there not in standing(laid.spec)
+    assert laid.problems == [] and "+" in picture(graph(laid)) and graph(laid).service is not None
+    assert "service" not in lay_out(TABLE, LAB, 3).spec
+
+
+def test_a_service_point_with_no_free_place_near_it_is_said_and_the_line_is_laid_out_without():
+    laid = lay_out(TABLE, LAB, 3, service=(-400, 500))
+    assert "service" not in laid.spec and laid.problems == ["no free place for a shuttle near the service point (-400, 500) mm"]
+    assert laid.spec["buffers"] == lay_out(TABLE, LAB, 3).spec["buffers"]
+    with pytest.raises(LineError, match="service: .* is not a free slot"):
+        RouteGraph(TABLE, {**laid.spec, "service": laid.spec["buffers"][0]})

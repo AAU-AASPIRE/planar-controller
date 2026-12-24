@@ -18,6 +18,9 @@ What is given and what is chosen:
   it can be, straight where it can be, else with one bend. (Until 24 Dec 2026 it always had a place for every shuttle: a
   queue is a wall the others drive round. On 50 random lines of five modules and 2 to 6 shuttles, 17 got stuck with it
   and 3 without.)
+* **A place for service**, where a person takes a shuttle off the table and puts it back, if the line has a point for it:
+  the free slot near that point (``SERVICE_MM``) where a shuttle shuts the fewest ways, then the nearest. Nobody waits there,
+  and the other places are chosen as if a shuttle stood on it.
 
 They are chosen so that nobody standing where the layout says to stand is in anybody's way: from every station there is
 a way to every other, its turn included, with a shuttle on every other dock, queue place and waiting place (a
@@ -43,6 +46,7 @@ from .planned import HEADINGS, INF, TURN_SETTLE_S, RouteGraph, Timing, heading, 
 INFEED = "Infeed"
 REACH_MM = 200.0             # a dock is entered and left from the free slots this near its centre (a slot and a half)
 GAP_MM = 330.0               # the queue may start this far off: a slot left between, the way out of the dock
+SERVICE_MM = 180.0           # the place for service is this near the point given for it
 QUEUES = 6                   # the best queues for which waiting places are looked for
 UNREACHED_S = 10_000.0       # a pair of stations with no way between them counts this much: fewest first,
 DOCK_SHUT_S = 100.0          # then those with a way only once another station's dock is free, then the travel
@@ -56,10 +60,11 @@ class LaidOut:
     problems: list = field(default_factory=list)
 
 
-def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "") -> LaidOut:
+def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "", service=None) -> LaidOut:
     """The route layout for ``stations`` ({name: (x, y, rz)}, rz None: turned any way) on ``table``, for this many
     shuttles. The first given come first where two are in each other's way; the ``Infeed`` (where the shuttles
-    wait to be loaded) must be among them. LineError if there is no layout at all."""
+    wait to be loaded) must be among them. ``service``: (x, y) mm of the line's service point, if it has one.
+    LineError if there is no layout at all."""
     docks, left_out = _docks(table, stations)
     if INFEED not in docks:
         raise LineError(f"no {INFEED} on the table: {left_out.get(INFEED, 'no station of that name')}")
@@ -74,15 +79,20 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "")
             "table": {"cols": table.cols, "rows": table.rows, "holes": sorted([c, r] for c, r in table.holes)},
             "stations": {name: {"dock": list(d), "entry": links[name], "exit": links[name]} for name, d in docks.items()}}
     graph = RouteGraph(table, spec)                     # every free slot a place, to choose from
-    ways, chosen = _Ways(graph), None
-    for length in range(max(1, shuttles)):              # the shortest queue with which every shuttle has a place
-        found = _with_queue(ways, _queues(table, graph, docks, length), length, shuttles)
-        chosen = found or chosen
-        if found and 1 + len(found[0]) + len(found[1]) >= shuttles:
-            break
-    else:
-        if chosen is None or 1 + len(chosen[0]) + len(chosen[1]) < shuttles:
-            raise LineError(f"no room on the table for {shuttles} shuttles beside the stations")
+    ways, unserved = _Ways(graph), []
+    if service is not None:
+        graph.service = _service(ways, service)
+        if graph.service is None:
+            unserved = [f"no free place for a shuttle near the service point ({service[0]:g}, {service[1]:g}) mm"]
+        else:
+            spec["service"], ways.always = _mm(graph.places[graph.service]), ways.cells[graph.service]
+    try:
+        chosen = _choose(table, ways, docks, shuttles)
+    except LineError:
+        if not ways.always:
+            raise
+        ways.always = 0                                 # (no room with a shuttle at the service place: ``assess`` says so)
+        chosen = _choose(table, ways, docks, shuttles)
     queue, waiting = chosen
     mm = lambda names: [_mm(graph.places[n]) for n in names]                                        # noqa: E731
     infeed = spec["stations"][INFEED]
@@ -95,7 +105,20 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "")
         if "entry" in st:
             st["entry"] = [p for p in st["entry"] if p not in mm(queue)]
     spec["buffers"] = mm(waiting)
-    return LaidOut(spec, left_out, assess(RouteGraph(table, spec), shuttles))
+    return LaidOut(spec, left_out, assess(RouteGraph(table, spec), shuttles) + unserved)
+
+
+def _choose(table, ways, docks, shuttles) -> tuple[tuple, tuple]:
+    """The Infeed's queue, the shortest with which every shuttle has a place, and the waiting places."""
+    chosen = None
+    for length in range(max(1, shuttles)):
+        found = _with_queue(ways, _queues(table, ways.graph, docks, length), length, shuttles)
+        chosen = found or chosen
+        if found and 1 + len(found[0]) + len(found[1]) >= shuttles:
+            return found
+    if chosen is None or 1 + len(chosen[0]) + len(chosen[1]) < shuttles:
+        raise LineError(f"no room on the table for {shuttles} shuttles beside the stations")
+    return chosen
 
 
 def assess(graph: RouteGraph, shuttles: int | None = None) -> list[str]:
@@ -126,6 +149,15 @@ def assess(graph: RouteGraph, shuttles: int | None = None) -> list[str]:
             if ways.cells[b] & ways.moving_up(infeed.queue):
                 x, y = _mm(graph.places[b])
                 found.append(f"the waiting place at ({x:g}, {y:g}) mm is in the way of the Infeed's queue")
+    if graph.service is not None:
+        free, away = ways.taken(places), ways.onward(graph.service, ways.taken(places))
+        x, y = _mm(graph.places[graph.service])
+        if set(docks) - away:
+            found.append(f"from the service place at ({x:g}, {y:g}) mm there is no way to {named(set(docks) - away)}")
+        for a in docks:
+            shut = set(ways.trips(a, free)) - set(ways.trips(a, free | ways.cells[graph.service]))
+            if shut:
+                found.append(f"with a shuttle at the service place there is no way from {a} to {named(shut)}")
     room = 1 + len(places)
     if shuttles and infeed is not None and room < shuttles:
         found.append(f"room for {room} shuttles to stand with nothing to do, there are {shuttles}")
@@ -180,8 +212,20 @@ def _over(a, b) -> bool:
 # What is chosen -----------------------------------------------------------------------------------------------
 
 def _slots(graph) -> dict:
-    """The free slots by their cell on the table: {(column, row): place}."""
-    return {graph.routing.cell_at(p.x, p.y): n for n, p in graph.places.items() if p.kind == "slot"}
+    """The free slots by their cell on the table, not the one for service: {(column, row): place}."""
+    return {graph.routing.cell_at(p.x, p.y): n for n, p in graph.places.items() if p.kind == "slot" and n != graph.service}
+
+
+def _service(ways, point) -> str | None:
+    """The free slot near the service point where a shuttle shuts the fewest ways, then the nearest; never one that
+    a shuttle could not leave again."""
+    graph, nothing, found = ways.graph, _cost(ways, (), ()), []
+    for n in _slots(graph).values():
+        p = graph.places[n]
+        away = math.hypot(p.x * 1000 - point[0], p.y * 1000 - point[1])
+        if away <= SERVICE_MM and len(ways.onward(n, ways.taken([n]))) == len(graph.stations):
+            found.append((round((_cost(ways, (), (n,)) - nothing) / DOCK_SHUT_S), round(away, 3), n))
+    return min(found)[2] if found else None
 
 
 def _with_queue(ways, queues, length, shuttles) -> tuple[tuple, tuple] | None:
@@ -279,12 +323,13 @@ class _Ways:
         self.moves = {n: [(e.to, e.distance / timing.speed + timing.speed / timing.accel, self._bits(e.cells))
                           for e in graph.out[n]] for n in graph.places}
         self.quarter = timing.turn(math.pi / 2) + TURN_SETTLE_S
+        self.always = 0                                # slots taken whatever else is (the place for service)
 
     def _bits(self, cells) -> int:
         return sum(self.bit[c] for c in cells)
 
     def taken(self, places) -> int:
-        found = 0
+        found = self.always
         for n in places:
             found |= self.cells[n]
         return found
@@ -356,11 +401,11 @@ def _mm(place) -> list:
 
 def picture(graph: RouteGraph) -> str:
     """The layout as text, top row first, a character per 60 mm: a dock by its station's first letter, the queue by
-    its numbers, ``w`` a waiting place, ``.`` free, a space where there is no flyway."""
+    its numbers, ``w`` a waiting place, ``+`` the place for service, ``.`` free, a space where there is no flyway."""
     lay = graph.layout if graph.fine else graph.layout.fine()
     marks = {}
     for p in graph.places.values():
-        letter = {"dock": (p.station or "?")[0], "queue": str(p.rank % 10)}.get(p.kind, "w" if p.name in graph.buffers else None)
+        letter = {"dock": (p.station or "?")[0], "queue": str(p.rank % 10)}.get(p.kind, "w" if p.name in graph.buffers else "+" if p.name == graph.service else None)
         if letter:
             marks.update({c: letter for c in lay.cells_in(lay.square(p.x, p.y))})
     n = lay.per_flyway
@@ -380,7 +425,7 @@ def main(argv=None) -> int:
         if args.check:
             done = LaidOut(given, {}, assess(RouteGraph(layout_of(given), given), args.shuttles))
         else:
-            done = lay_out(layout_of(given), given["stations"], args.shuttles)
+            done = lay_out(layout_of(given), given["stations"], args.shuttles, service=given.get("service"))
     except LineError as e:
         print(f"no layout: {e}")
         return 1
