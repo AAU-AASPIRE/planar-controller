@@ -54,7 +54,6 @@ def test_a_moving_xbot_is_not_landed():
 # --- the coordinators: a landed shuttle is a wall, given no goal until levitated ---------------------------------
 
 def test_the_windowed_table_lands_a_shuttle_standing_still_gives_it_no_goal_and_levitated_routes_it_again():
-    import math
     from types import SimpleNamespace
     from test_windowed import GRAPH, INFEED, slow_driver
     from planar.windowed import WindowedTable
