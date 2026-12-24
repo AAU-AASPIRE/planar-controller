@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from planar.autolayout import assess, lay_out, main
+from planar.autolayout import assess, lay_out, main, standing
 from planar.layout import Layout
 from planar.lines import LineError
 from planar.planned import RouteGraph, layout_of
@@ -30,8 +30,8 @@ def test_the_lab_as_it_stands_gets_a_layout_in_which_nobody_is_in_the_way(shuttl
     laid = lay_out(TABLE, LAB, shuttles)
     stations = laid.spec["stations"]
     assert {n: tuple(st["dock"]) for n, st in stations.items()} == LAB          # the docks are the modules' points
-    assert len(stations["Infeed"].get("queue", [])) == shuttles - 1             # all of them fit at the start
-    assert len(laid.spec["buffers"]) >= 1
+    assert "queue" not in stations["Infeed"] and len(laid.spec["buffers"]) >= 1  # they wait anywhere, in any order,
+    assert len(standing(laid.spec)) >= shuttles                                 # and all of them fit at the start
     assert laid.left_out == {} and laid.problems == [] and assess(graph(laid), shuttles) == []
 
 
@@ -59,16 +59,16 @@ def test_a_station_that_cannot_be_served_is_left_out_and_why_is_said():
 def test_a_flyway_missing_from_the_table_is_gone_round_or_what_it_blocks_is_said():
     laid = lay_out(Layout(3, 4, holes=frozenset({(1, 2)})), LAB)
     assert laid.spec["table"]["holes"] == [[1, 2]] and laid.problems == []
-    laid = lay_out(Layout(3, 4, holes=frozenset({(1, 1)})), LAB)       # one corridor left past the Infeed, its queue in it
-    assert any("Infeed while shuttles stand on the queue's" in p for p in laid.problems)
+    laid = lay_out(Layout(3, 4, holes=frozenset({(1, 1)})), LAB)       # one corridor left past the Infeed: kept clear
+    assert laid.problems and all(p.endswith("a shuttle waits until Stoppering is free") for p in laid.problems)
 
 
 def test_a_shuttle_gets_away_again_from_every_waiting_place():
-    # the queue of four closes off the flyway beside Stoppering2: nobody drives over a queue's places
+    # (with a queue for four beside it, the flyway beside Stoppering2 was closed off: nobody drives over a queue's places)
     laid = lay_out(TABLE, {"Infeed": LAB["Infeed"], "Outfeed": LAB["Outfeed"], "Stoppering": (360, 900, 0),
                            "Capping": (120, 840, 0), "Filling": (660, 360, -90), "Inspection": (600, 600, -90),
                            "Stoppering2": (60, 600, 90)}, 4)
-    assert len(laid.spec["buffers"]) == 3 and not any("waiting place at" in p for p in laid.problems)
+    assert len(laid.spec["buffers"]) >= 3 and not any("waiting place at" in p for p in laid.problems)
     laid.spec["buffers"] = [[60, 300]]
     laid.spec["stations"]["Infeed"]["queue"] = [[180, 300], [180, 420], [300, 420]]
     assert any(p.startswith("from the waiting place at (60, 300) mm there is no way to Capping, Filling")

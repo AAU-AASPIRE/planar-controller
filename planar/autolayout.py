@@ -1,4 +1,4 @@
-"""A route layout made from where the stations are: the docks, the Infeed's queue and the waiting places.
+"""A route layout made from where the stations are: the docks and the waiting places, with a queue at the Infeed if need be.
 
 A line is configured by putting its modules round the table; each module's AAS says where it works on the
 product. ``lay_out`` turns those points into the route layout the planned mode takes (``planar.planned.RouteGraph``),
@@ -12,9 +12,12 @@ What is given and what is chosen:
 
 * **Docks** are given: a station's dock is the point its module works at. A point off the table, in front of a flyway
   that has a station already, or overlapping another dock is left out, and why is said.
-* **The Infeed's queue** is chosen: one place per shuttle but the first, so that all of them fit at the start, straight
-  where it can be, else with one bend.
-* **Waiting places** (``buffers``) are chosen: where a shuttle stands out of the way while its next station is taken.
+* **Waiting places** (``buffers``) are chosen: where a shuttle stands out of the way while its next station is taken, and
+  an empty one until it is loaded. Any shuttle may stand on any of them, and leave in any order.
+* **A queue at the Infeed** only where there are too few waiting places for every shuttle to stand somewhere: as short as
+  it can be, straight where it can be, else with one bend. (Until 24 Dec 2026 it always had a place for every shuttle: a
+  queue is a wall the others drive round. On 50 random lines of five modules and 2 to 6 shuttles, 17 got stuck with it
+  and 5 without.)
 
 They are chosen so that nobody standing where the layout says to stand is in anybody's way: from every station there is
 a way to every other, its turn included, with a shuttle on every other dock, queue place and waiting place (a
@@ -71,19 +74,16 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "")
             "table": {"cols": table.cols, "rows": table.rows, "holes": sorted([c, r] for c, r in table.holes)},
             "stations": {name: {"dock": list(d), "entry": links[name], "exit": links[name]} for name, d in docks.items()}}
     graph = RouteGraph(table, spec)                     # every free slot a place, to choose from
-    queues = _queues(table, graph, docks, shuttles - 1)
-    if not queues:
-        raise LineError(f"no room at the {INFEED} for a queue of {shuttles - 1} shuttles")
-    ways = _Ways(graph)
-    ranked = sorted(((_cost(ways, q, ()), bend, q) for bend, q in queues), key=lambda f: (f[0], f[1], f[2]))
-    best = None
-    for _, bend, queue in ranked[:QUEUES]:
-        cost, waiting = _waiting(ways, queue, max(1, shuttles - 1))
-        # one waiting place too few counts as one pair of stations without a way
-        found = (cost + DOCK_SHUT_S * (max(1, shuttles - 1) - len(waiting)), bend, queue, waiting)
-        if best is None or found[:2] < best[:2]:
-            best = found
-    _, _, queue, waiting = best
+    ways, chosen = _Ways(graph), None
+    for length in range(max(1, shuttles)):              # the shortest queue with which every shuttle has a place
+        found = _with_queue(ways, _queues(table, graph, docks, length), length, shuttles)
+        chosen = found or chosen
+        if found and 1 + len(found[0]) + len(found[1]) >= shuttles:
+            break
+    else:
+        if chosen is None or 1 + len(chosen[0]) + len(chosen[1]) < shuttles:
+            raise LineError(f"no room on the table for {shuttles} shuttles beside the stations")
+    queue, waiting = chosen
     mm = lambda names: [_mm(graph.places[n]) for n in names]                                        # noqa: E731
     infeed = spec["stations"][INFEED]
     if queue:
@@ -121,8 +121,9 @@ def assess(graph: RouteGraph, shuttles: int | None = None) -> list[str]:
             x, y = _mm(graph.places[b])
             found.append(f"from the waiting place at ({x:g}, {y:g}) mm there is no way to {', '.join(sorted(shut))}")
     infeed = graph.stations.get(INFEED)
-    if shuttles and infeed is not None and 1 + len(infeed.queue) < shuttles:
-        found.append(f"{INFEED}: room for {1 + len(infeed.queue)} shuttles, there are {shuttles}")
+    room = 1 + len(places)
+    if shuttles and infeed is not None and room < shuttles:
+        found.append(f"room for {room} shuttles to stand with nothing to do, there are {shuttles}")
     if not graph.buffers:
         found.append("no waiting place: a shuttle whose next station is taken stays where it is")
     return found
@@ -178,6 +179,26 @@ def _slots(graph) -> dict:
     return {graph.routing.cell_at(p.x, p.y): n for n, p in graph.places.items() if p.kind == "slot"}
 
 
+def _with_queue(ways, queues, length, shuttles) -> tuple[tuple, tuple] | None:
+    """(The best of the ``queues`` of this length, its waiting places): places for twice the shuttles but one in all, so
+    that there is a choice. None: there is no such queue."""
+    ranked = sorted(((_cost(ways, q, ()), bend, q) for bend, q in queues), key=lambda f: (f[0], f[1], f[2]))
+    best, count = None, max(1, 2 * (shuttles - 1) - length)
+    for _, bend, queue in ranked[:QUEUES]:
+        cost, waiting = _waiting(ways, queue, count)
+        # one waiting place too few counts as one pair of stations without a way
+        found = (cost + DOCK_SHUT_S * (count - len(waiting)), bend, queue, waiting)
+        if best is None or found[:2] < best[:2]:
+            best = found
+    return best and best[2:]
+
+
+def standing(spec: dict) -> list:
+    """Where shuttles can stand with nothing to do, [x, y] mm: the Infeed's dock, its queue, the waiting places."""
+    infeed = spec["stations"][INFEED]
+    return [infeed["dock"][:2], *infeed.get("queue", []), *spec.get("buffers", [])]
+
+
 def _queues(table, graph, docks, length) -> list:
     """The queues the Infeed could have: [(bends, places)], the place next to the dock first."""
     if length < 1:
@@ -208,9 +229,11 @@ def _waiting(ways, queue, count) -> tuple[float, tuple]:
     for _ in range(count):
         options = [(_cost(ways, queue, chosen + (n,)), _far(graph, n), n) for n in sorted(_slots(graph).values())
                    if n not in queue and n not in chosen]
-        # never one it could not leave again (behind the queue: nobody drives over its places)
-        least = next((o for o in sorted(options) if len(ways.onward(o[2], ways.taken([*queue, *chosen, o[2]]), queue))
-                      == len(graph.stations)), None)
+        # never one it could not leave again (behind the queue, say: nobody drives over its places), nor one that shuts
+        # another waiting place in
+        least = next((o for o in sorted(options) if all(
+            len(ways.onward(b, ways.taken([*queue, *chosen, o[2]]), queue)) == len(graph.stations)
+            for b in (o[2], *chosen))), None)
         if least is None or least[0] >= cost + DOCK_SHUT_S:      # it would shut a way: rather one fewer
             break
         cost, chosen = least[0], chosen + (least[2],)

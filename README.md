@@ -496,8 +496,9 @@ simulated driver or Planar Motor's simulator), not yet behind the OPC UA interfa
 [planned mode](mkdocs/docs/planned-mode.md).
 
 A route layout can be made from where the stations are, instead of by hand (`planar/autolayout.py`, about a
-second): the docks at the stations' points, the Infeed's queue and the waiting places chosen so that a shuttle
-finds a way from every station to every other with all the other places taken. It says in plain words what is not
+second): the docks at the stations' points, and waiting places shared by all shuttles, chosen so that a shuttle
+finds a way from every station to every other with all the other places taken. The Infeed gets a queue only where
+there are too few waiting places for every shuttle. It says in plain words what is not
 good about a layout, also about one made by hand:
 
 ```bash
