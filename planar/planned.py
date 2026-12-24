@@ -1002,6 +1002,15 @@ class Planner:
                 break                       # it did not get through its stations: another end will not help
         return None
 
+    def _left(self, req, goal):
+        """The dock it stands on and leaves for another station, or None: no route comes back through it. Out into a
+        corner of the table that has no other way out and back over the dock, it is routed again on the way, no longer
+        of that station, and is shut in there."""
+        g = self.graph
+        p = g.places[req.start]
+        return req.start if p.kind == "dock" and goal != req.start and req.end != p.station and \
+            all(v.station != p.station for v in req.visits) else None
+
     def _shut_off(self, req, res, goal):
         """Is the goal out of reach for good: every way there across a slot another holds from now on for
         ever (a shuttle standing), or through a station it has no business at? Then no search: it would expand its
@@ -1011,6 +1020,7 @@ class Planner:
         g = self.graph
         its = {None, req.end, g.places[req.start].station, g.places[goal].station, *(v.station for v in req.visits)}
         first = (req.start, heading(req.rz))
+        left = self._left(req, goal)
         seen, todo = {first}, [first]
         while todo:                         # (place, heading): turned only on a turn spot, as the search
             place, hd = todo.pop()
@@ -1022,7 +1032,7 @@ class Planner:
                 nxt += [(place, k) for k in range(4) if k != hd]
             for e in g.out[place]:
                 q = g.places[e.to]
-                if q.station not in its or e.cells & closed:
+                if q.station not in its or e.to == left or e.cells & closed:
                     continue
                 if q.kind in ("queue", "dock") and q.station != p.station and                         g.stations[q.station].rz is not None and hd != heading(g.stations[q.station].rz):
                     continue                # into a queue already turned to its station
@@ -1076,6 +1086,7 @@ class Planner:
         least = min(onward) if onward else 0.0
         self._furthest = 0                  # the furthest leg the search got to
         own = g.places[req.start].station   # the station it stands in (its queue or dock), if any
+        left = self._left(req, goal)
         # in its station's queue, bound further up it (a place ahead, the dock): only up the queue, or it
         # waits; never out and back in with a run-up (driving costs the search nothing, so a loop round the
         # middle that arrives no later would do)
@@ -1181,6 +1192,8 @@ class Planner:
             for e in g.out[place]:
                 if not g.allowed(e.to, station_of(leg), req.end if leg == n else None) and                         not (own is not None and g.places[e.to].station == own):
                     continue                # (out of the station it stands in: on through its places)
+                if e.to == left:
+                    continue
                 q = g.places[e.to]
                 if up_only and not (q.station == own and _rank(q) < _rank(p)):
                     continue
