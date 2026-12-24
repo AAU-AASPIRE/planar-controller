@@ -17,7 +17,7 @@ What is given and what is chosen:
 * **A queue at the Infeed** only where there are too few waiting places for every shuttle to stand somewhere: as short as
   it can be, straight where it can be, else with one bend. (Until 24 Dec 2026 it always had a place for every shuttle: a
   queue is a wall the others drive round. On 50 random lines of five modules and 2 to 6 shuttles, 17 got stuck with it
-  and 5 without.)
+  and 3 without.)
 
 They are chosen so that nobody standing where the layout says to stand is in anybody's way: from every station there is
 a way to every other, its turn included, with a shuttle on every other dock, queue place and waiting place (a
@@ -121,6 +121,11 @@ def assess(graph: RouteGraph, shuttles: int | None = None) -> list[str]:
             x, y = _mm(graph.places[b])
             found.append(f"from the waiting place at ({x:g}, {y:g}) mm there is no way to {', '.join(sorted(shut))}")
     infeed = graph.stations.get(INFEED)
+    if infeed is not None and infeed.queue:
+        for b in graph.buffers:
+            if ways.cells[b] & ways.moving_up(infeed.queue):
+                x, y = _mm(graph.places[b])
+                found.append(f"the waiting place at ({x:g}, {y:g}) mm is in the way of the Infeed's queue")
     room = 1 + len(places)
     if shuttles and infeed is not None and room < shuttles:
         found.append(f"room for {room} shuttles to stand with nothing to do, there are {shuttles}")
@@ -225,10 +230,10 @@ def _queues(table, graph, docks, length) -> list:
 def _waiting(ways, queue, count) -> tuple[float, tuple]:
     """The waiting places for a queue, one after the other: each the free slot that costs the least travel."""
     graph = ways.graph
-    chosen, cost = (), _cost(ways, queue, ())
+    chosen, cost, moving_up = (), _cost(ways, queue, ()), ways.moving_up(queue)
     for _ in range(count):
         options = [(_cost(ways, queue, chosen + (n,)), _far(graph, n), n) for n in sorted(_slots(graph).values())
-                   if n not in queue and n not in chosen]
+                   if n not in queue and n not in chosen and not ways.cells[n] & moving_up]
         # never one it could not leave again (behind the queue, say: nobody drives over its places), nor one that shuts
         # another waiting place in
         least = next((o for o in sorted(options) if all(
@@ -283,6 +288,12 @@ class _Ways:
         for n in places:
             found |= self.cells[n]
         return found
+
+    def moving_up(self, queue) -> int:
+        """What the shuttles of the Infeed's queue sweep on their way up it and onto the dock."""
+        lay, line = self.graph.layout, [self.graph.places[n] for n in (self.graph.stations[INFEED].dock, *queue)]
+        return self._bits({c for a, b in zip(line, line[1:])
+                           for c in lay.footprint_of(hull(lay.square(a.x, a.y), lay.square(b.x, b.y)))})
 
     def trips(self, station, taken, queue=None) -> dict:
         """{station: s} from this station's dock to the others (to the end of the Infeed's ``queue``, of their own

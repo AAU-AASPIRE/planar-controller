@@ -10,7 +10,7 @@ import pytest
 from planar.autolayout import assess, lay_out, main, standing
 from planar.layout import Layout
 from planar.lines import LineError
-from planar.planned import RouteGraph, layout_of
+from planar.planned import Planner, Request, Reservations, RouteGraph, layout_of
 from planar.sim_driver import SimDriver
 from planar.windowed import WindowedTable
 
@@ -127,3 +127,31 @@ def test_a_running_table_stops_takes_the_new_layout_and_goes_on():
     assert run(lambda: (1, "Stoppering2") in done, 30.0) and done[(1, "Stoppering2")]
     r = sim.read()[1]
     assert (round(r.x, 3), round(r.y, 3)) == (0.06, 0.6) and sim.collisions == []
+
+
+def test_a_shuttle_does_not_leave_a_dock_into_a_corner_it_only_gets_out_of_over_that_dock():
+    """Found in simulation, 24 Dec 2026: with Capping at N2 and Inspection at E3 the top right corner is reached over their two
+    docks only. While the ways down were taken a shuttle left Inspection into it, to come back over the dock; routed again
+    on the way it was no longer Inspection's, had no way out, and the line stood still."""
+    g = graph(lay_out(TABLE, {**{n: LAB[n] for n in ("Infeed", "Outfeed")}, "Stoppering": (60, 360, 90), "Capping": (360, 840, 0),
+                              "Filling": (120, 900, 0), "Inspection": (600, 600, -90), "Stoppering 2": (660, 360, -90)}, 4))
+    slot = {(round(p.x * 1000), round(p.y * 1000)): n for n, p in g.places.items() if p.kind == "slot"}
+    res = Reservations()
+    for way in ((420, 540), (420, 660), (540, 420)):                    # the ways down taken for 6 s, and the dock
+        res.add(9, g.places[slot[way]].cells, 0.0, 6.0)                 # itself wanted after 3 s
+    res.add(9, g.places["D:Inspection"].cells, 3.0, 6.0)
+    ask = Request(1, 0, "D:Inspection", -90.0, [], end="Outfeed")
+    assert Planner(g)._route(ask, res, "D:Outfeed") is None             # it stands; the other one's way is planned again
+    route = Planner(g)._route(ask, Reservations(), "D:Outfeed")
+    assert route is not None and slot[660, 780] not in [s.to for s in route.steps]
+
+
+def test_no_waiting_place_is_in_the_way_from_the_queue_onto_the_dock():
+    """Found in simulation, 24 Dec 2026: with six shuttles the Infeed gets a queue of one place, off the dock's corner; the way
+    from it onto the dock is a diagonal, and a waiting place beside it was grazed: the first shuttle there shut the Infeed."""
+    stations = {**{n: LAB[n] for n in ("Infeed", "Outfeed")}, "Stoppering": (120, 900, 0), "Capping": (120, 600, 90),
+                "Filling": (60, 360, 90), "Inspection": (600, 600, -90), "Stoppering 2": (360, 900, 0)}
+    laid = lay_out(TABLE, stations, 6)
+    assert not any("queue" in p and "in the way" in p for p in laid.problems)
+    laid.spec["stations"]["Infeed"]["queue"], laid.spec["buffers"] = [[420, 180]], [[420, 60]]
+    assert "the waiting place at (420, 60) mm is in the way of the Infeed's queue" in assess(graph(laid), 6)
