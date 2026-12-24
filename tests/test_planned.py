@@ -3,6 +3,7 @@ around each other in space and time, executed by dependencies on the simulated d
 station is late and when a unit is rerouted."""
 import itertools
 import json
+import math
 import random
 from pathlib import Path
 
@@ -412,6 +413,30 @@ def test_a_goal_every_way_to_which_crosses_a_shuttle_standing_is_given_up_withou
         assert (tl is None) == (open_way is None)
         if open_way is None:
             assert planner.expanded == before
+
+
+@pytest.mark.parametrize("back, follower", [(4, 3), (3, 4)])
+def test_a_shuttle_that_turns_back_waits_for_the_one_that_came_in_behind_it(back, follower):
+    """Routed again while both move: one has passed a slot in its run, the other is on its way onto it. Back on that slot
+    the first waits for the other to leave (it drove into it: its own run came between the two; 24 Dec 2026)."""
+    from planar.autolayout import lay_out
+    from planar.layout import Layout
+    from planar.planned import Executor, Step, Timeline, layout_of
+    spec = lay_out(Layout(3, 4), {"Infeed": (120, 120, None), "Outfeed": (600, 120, None)}, 2).spec
+    g = RouteGraph(layout_of(spec), spec)
+    cells = lambda *places: frozenset().union(*(g.places[p].cells for p in places))                 # noqa: E731
+    ex = Executor(g, None)
+    ex.load({back: Timeline(back, 0, [Step("move", "1,4", "1,2", 0.0, 0.2, 0.0, cells("1,4", "1,3", "1,2"), sent=True),
+                                      Step("move", "1,2", "1,3", 0.2, 0.7, 0.0, cells("1,2", "1,3")),
+                                      Step("move", "1,3", "1,4", 1.1, 1.6, 0.0, cells("1,3", "1,4")),
+                                      Step("stay", "1,4", "1,4", 1.6, math.inf, 0.0, cells("1,4"))]),
+             follower: Timeline(follower, 1, [Step("move", "2,4", "1,4", 0.0, 0.4, 0.0, cells("2,4", "1,4"), sent=True),
+                                              Step("move", "1,4", "2,4", 0.4, 0.9, 0.0, cells("2,4", "1,4")),
+                                              Step("stay", "2,4", "2,4", 0.9, math.inf, 0.0, cells("2,4"))])}, 0.0)
+    ex.done |= {(back, 0), (back, 1), (follower, 0)}
+    assert not ex.ready(back, 2)
+    ex.done.add((follower, 1))
+    assert ex.ready(back, 2)
 
 
 def test_a_goal_only_got_to_over_another_station_s_dock_is_given_up_without_a_search():

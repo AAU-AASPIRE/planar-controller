@@ -1358,7 +1358,7 @@ class Executor:
         self._dependencies()
 
     def _dependencies(self):
-        """(xid, k): [(other, j)] that must be done first: on each slot, whoever holds it before."""
+        """(xid, k): {(other, j)} that must be done first: on each slot, everybody who holds it before."""
         runs = defaultdict(list)       # cell: [(t0, xid, first, last)]
         for xid, track in self.tracks.items():
             open_runs = {}
@@ -1378,9 +1378,10 @@ class Executor:
         deps = defaultdict(set)
         for c, rs in runs.items():
             rs.sort()
-            for (t0a, xa, fa, la), (t0b, xb, fb, lb) in zip(rs, rs[1:]):
-                if xa != xb:
-                    deps[(xb, fb)].add((xa, la))
+            last = {}                  # every other's last hold before, not only the one just before: that can be its
+            for _, xid, first, until in rs:       # own move in flight, which waits for nobody (it had passed the slot, another
+                deps[(xid, first)] |= {(x, k) for x, k in last.items() if x != xid}      # came in behind it, it turned back)
+                last[xid] = until
         self.deps = deps
 
     def ready(self, xid, k):
