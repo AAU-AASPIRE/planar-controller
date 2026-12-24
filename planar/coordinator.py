@@ -966,6 +966,14 @@ class Coordinator:
             task = agent.task
             if agent.paused_at is not None:
                 continue
+            if (task is None or task.internal) and (agent.landed or agent.xid in self.height.going):
+                # Set down, or on its way down or up: it stays where it is, also off the lattice, whoever holds it.
+                agent.want = None
+                if task is not None:                # its turn to the idle orientation, not begun: later
+                    agent.task = None
+                    if not agent.in_macro:
+                        agent.claim, agent.claim_boxes = None, ()
+                continue
             if task is None:
                 agent.want = None
                 if (agent.present and not agent.fault and agent.motion is None and not agent.ops

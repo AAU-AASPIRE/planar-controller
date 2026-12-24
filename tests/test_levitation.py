@@ -128,3 +128,30 @@ def test_a_shuttle_s_land_and_levitate_skills_set_it_down_and_lift_it_to_a_heigh
     assert cell.run(2, lambda: levitate.state == SkillState.IDLE)
     assert cell.move(1, "A", *c(3, 0)) == (True, ErrorID.NONE)
     assert cell.run(10, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
+
+
+def test_a_shuttle_lands_between_slots_and_stays_there_held_or_not_until_it_is_lifted():
+    """A station's place need not be a slot's centre: neither the landing (a held shuttle's running skill) nor a landed
+    shuttle nobody holds is stepped back onto the lattice."""
+    from harness import Cell, c
+    from planar.statemachines import SkillState
+    cell = Cell({1: c(0, 0)})
+    land, levitate = cell.s[1].skills["Land"], cell.s[1].skills["Levitate"]
+    assert cell.s[1].occupation.occupy("A") == (True, ErrorID.NONE)
+    cell.up()
+    x, y = c(2, 0)
+    assert cell.move(1, "A", x + 60, y) == (True, ErrorID.NONE)
+    assert cell.run(10, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
+    there = pytest.approx((x + 60) / 1000, abs=1e-4)
+    for _ in range(2):
+        assert land.start("A", {}) == (True, ErrorID.NONE)
+        assert cell.run(3, lambda: land.state == SkillState.SUCCEEDED) and cell.x(1) == there
+        assert cell.s[1].occupation.release("A") == (True, ErrorID.NONE)
+        assert cell.run(3) and cell.x(1) == there and cell.sim.read()[1].landed and not cell.coord.agents[1].fault
+        assert cell.s[1].occupation.occupy("B") == (True, ErrorID.NONE)
+        assert levitate.start("B", {"Z": 1.0}) == (True, ErrorID.NONE)
+        assert cell.run(3, lambda: levitate.state == SkillState.SUCCEEDED) and cell.x(1) == there
+        assert cell.s[1].occupation.release("B") == (True, ErrorID.NONE)
+        assert cell.s[1].occupation.occupy("A") == (True, ErrorID.NONE)
+    assert cell.move(1, "A", *c(4, 0)) == (True, ErrorID.NONE)
+    assert cell.run(10, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
