@@ -1400,7 +1400,8 @@ class Executor:
 
     def tick(self, now):
         readings = self.readings = self.driver.read()
-        for xid, track in self.tracks.items():
+        here, just = [], set()     # the ones that waited are sent before the ones that arrive now: a shuttle's next
+        for xid, track in self.tracks.items():       # long run would keep the one behind it waiting for all of it
             r = readings.get(xid)
             if r is None:
                 continue
@@ -1433,7 +1434,10 @@ class Executor:
                 track.running = None
                 track.trail = None
                 track.blend, track.extra = None, frozenset()
-            self._advance(xid, track, now)
+                just.add(xid)
+            here.append(xid)
+        for xid in sorted(here, key=lambda x: x in just):
+            self._advance(xid, self.tracks[xid], now)
 
     def _passed(self, xid, track, r):
         """A straight run in flight: each of its steps done as soon as the shuttle is past the step's end

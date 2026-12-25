@@ -39,7 +39,7 @@ import logging
 import math
 
 from .planned import (INF, MARGIN_S, STATIC_S, Executor, Planner, Request, Reservations, Step, Timeline,
-                      Timing)
+                      Timing, heading)
 from .height import HeightMoves
 from .statemachines import ErrorID
 
@@ -427,6 +427,14 @@ class WindowedTable:
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 continue
             goal_of[xid] = targets.get(xid, goal[0])
+            wants = g.places[place].rz if g.places[place].rz is not None else goal[3]
+            if first is not None and place == goal[0] and (wants is None or heading(wants) == heading(rz)):
+                # its last move, under way: it stays where that ends, the others go round it (planned as if it
+                # could still make way, it drove into its dock, out again for one passing, and back in)
+                stands[xid] = (place, rz, t0, firsts)
+                res.add(xid, g.places[place].cells, t0, INF, static=True)
+                waiting.add(xid)
+                continue
             if xid in self.visits and goal_of[xid] == place and place != goal[0]:
                 # nowhere to go yet (its station's dock taken, the queue ahead of it full): it does not move,
                 # and is not searched for, until a place ahead frees; the others go round it

@@ -201,6 +201,42 @@ def test_a_station_has_a_ready_place_beside_its_dock_where_a_shuttle_shuts_nobod
     assert (x, y) == (540, 900)                             # along the edge: straight in once the dock is free
 
 
+def change(second, delay, first=(0.36, 0.90, 0.0), goes=("Stoppering", 90), limit=12.0):
+    """1 leaves Filling's dock for ``goes``, 2 waits at Filling's ready place for that dock, and 3 is sent on its way after
+    ``delay`` s: when each got there, and the places 2 was sent to."""
+    g = graph(lay_out(TABLE, {**LAB, "Capping": (120, 840, 0)}, 6))
+    at = g.places[ready_places(g)["Filling"]]
+    sim = SimDriver(g.layout, {1: first, 2: (at.x, at.y, 0.0), 3: second[0]})
+    wt, there = WindowedTable(g, sim, stable_s=0.5), {}
+    wt.connect([1, 2, 3])
+    wt.priority = lambda x: (3, 1, 2).index(x)
+    def send(x, station, rz):
+        d = g.places[g.stations[station].dock]
+        wt.submit(x, SimpleNamespace(x=d.x, y=d.y, rz=math.radians(rz)), lambda ok, e, _: there.setdefault(x, round(sim.now, 2)))
+    send(1, *goes)
+    send(2, "Filling", 0)
+    for k in range(1, int(limit / 0.05)):
+        if k == round(delay / 0.05) + 1:
+            send(3, *second[1])
+        sim.advance(k * 0.05)
+        wt.tick(k * 0.05)
+    assert sim.collisions == []
+    return there, [(c[3], c[4]) for c in sim.commands if c[1] == 2 and c[2] == "move"]
+
+
+def test_the_next_shuttle_is_in_the_dock_two_seconds_after_the_one_before_sets_off():
+    """The one leaving has a long run ahead: the one waiting goes as soon as the dock is free, before that run is sent (no
+    move goes into the trail of another's, and it reaches back a shuttle's length)."""
+    there, _ = change(((0.60, 0.12, 0.0), ("Outfeed", 0)), 0.0)
+    assert there[2] <= 2.0
+
+
+@pytest.mark.parametrize("x, delay", [(0.30, 0.6), (0.30, 0.9), (0.30, 1.6), (0.30, 1.8), (0.42, 1.15), (0.42, 1.2)])
+def test_a_shuttle_on_its_way_into_a_dock_does_not_come_out_again_for_one_passing(x, delay):
+    there, sent = change(((x, 0.54, 0.0), ("Capping", 0)), delay)
+    assert set(there) == {1, 2, 3} and len(sent) == 1, sent
+
+
 def test_a_service_point_with_no_free_place_near_it_is_said_and_the_line_is_laid_out_without():
     laid = lay_out(TABLE, LAB, 3, service=(-400, 500))
     assert "service" not in laid.spec and laid.problems == ["no free place for a shuttle near the service point (-400, 500) mm"]
