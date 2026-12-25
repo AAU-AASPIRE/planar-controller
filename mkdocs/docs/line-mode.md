@@ -3,7 +3,7 @@
 In free mode, the xbots may travel anywhere on the table, and the planner picks each way afresh.
 With `MODE=line` they travel only on **lanes** you lay out, so the way between two places is
 always the same, and they turn only on the **turn spots** you choose. Operators can see where
-the shuttles will go, stations can stand beside the lanes, and parts of the table stay free.
+the shuttles will go, docks can stand beside the lanes, and parts of the table stay free.
 
 ## A layout
 
@@ -54,10 +54,10 @@ must lead from every lane slot to every other, also with the one-way lanes' dire
 
 ### Targets off the lanes
 
-A station need not be on a lane. A target off the lanes is reached from the nearest lane slot,
+A dock need not be on a lane. A target off the lanes is reached from the nearest lane slot,
 the shortest way across slots of no lane, and left the same way. That way is its **spur**. Only
-the xbot going there or coming from there may drive on a spur. Keep stations off the lanes: a
-shuttle held at a station on a lane blocks the lane until it is released.
+the xbot going there or coming from there may drive on a spur. Keep docks off the lanes: a
+shuttle held at a dock on a lane blocks the lane until it is released.
 
 ### turnSpots
 
@@ -83,7 +83,7 @@ free mode.
 ### idleArea
 
 A line like a lane's: the loading queue in order, its first point the loading position. The
-free xbots wait there, reached and left like a target off the lanes. `LOADING_STATION` is not
+free xbots wait there, reached and left like a target off the lanes. `LOADING_DOCK` is not
 used in line mode. Without an idle area, a free xbot goes back to where it was.
 
 Give the idle area a slot for every xbot on the table. A free xbot that does not fit waits where
@@ -132,7 +132,7 @@ Line mode changes what the planner may do, not how it plans
   free.
 - **Fixed turn spots.** An xbot waits for its turn spot, behind it on the lane, while another
   turns there.
-- **Claims.** An xbot waiting for its claim (a turn spot, a station) to clear stays where it is.
+- **Claims.** An xbot waiting for its claim (a turn spot, a dock) to clear stays where it is.
   Pushed off along a one-way lane, it would have to go all the way round, its claim blocking
   the lane. An xbot standing in another's claim is first planned to the nearest slot out of it
   that it can reach past the others. A claim that has not cleared in 5 s is let go for 5 s, so
@@ -149,12 +149,12 @@ knows nothing of the lanes. The lanes apply from then on.
 - **Prefer one-way loops.** Xbots on a lane one slot wide cannot pass each other. Two-way lanes
   jam as soon as several xbots go opposite ways on them. In the simulated tests, 8 xbots on a
   single two-way lane mostly do. Use two-way lanes only for short branches.
-- **Put stations beside the lanes**, on slots of no lane, so a shuttle being worked on does not
+- **Put docks beside the lanes**, on slots of no lane, so a shuttle being worked on does not
   block the lane.
 - **Put turn spots where a waiting xbot is not in the others' way.** A turn spot whose flyway
   square covers a lane blocks the lane while an xbot turns there.
 - **Give the idle area a slot for every xbot.**
-- **Leave the edge free for stations**: a loop one slot in from the edge lets stations stand on
+- **Leave the edge free for docks**: a loop one slot in from the edge lets docks stand on
   the edge, each beside the loop.
 
 ## Reading the layout again
@@ -210,7 +210,7 @@ set.
 ## Layouts to test with
 
 `config/layouts/` holds line layouts with what it takes to test them. Each folder has the
-layout (`layout.json`), stations for the test agents (`stations.json`), the controller's
+layout (`layout.json`), docks for the test agents (`docks.json`), the controller's
 settings (`controller.env`) and a `README.md`. `clockwise-outwards` runs clockwise round the
 table, one slot in from the edge, with a turn spot on every edge flyway, so each shuttle faces
 the module on its side:

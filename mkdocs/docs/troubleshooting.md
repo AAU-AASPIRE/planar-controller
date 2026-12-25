@@ -24,7 +24,7 @@ The table returns to Stopped, with the reason in `PlanarTable/Module/ErrorID`:
 | 22 PmcError | The PMC refused something, e.g. it was not ready within 30 s. | The log says what; look at the PMC in PMT. |
 | 31 LineLayoutInvalid | The line layout is no layout, or does not fit the table. | `Equipment/LineLayoutProblem` says why; see [Line mode](line-mode.md#what-a-layout-must-keep-to). |
 | 34 ZonesInvalid | A zone is not on the table, or the PMC would not define it. | `Equipment/ZoneProblem` says why. |
-| 21 XbotFault, 23 MotionTimeout | Lining up the shuttles at the loading station failed: an xbot faulted, or they were not in place within 120 s. | The log says which xbot. Is something on the table that the PMC does not know? |
+| 21 XbotFault, 23 MotionTimeout | Lining up the shuttles at the loading dock failed: an xbot faulted, or they were not in place within 120 s. | The log says which xbot. Is something on the table that the PMC does not know? |
 
 A shuttle that stays Stopped after the table's Reset has its reason in its own `Module/ErrorID`:
 usually XbotNotDetected (28), when its xbot is missing, landed or in a zone switched off.
@@ -91,7 +91,7 @@ now`). Set `BLOCKED_TIMEOUT_S` to have such moves fail with Blocked (20) instead
 - **The idle area is too small**: a free xbot that does not fit waits where it is, on a lane in
   the way. At the Reset the log warns:
   `line mode: the idle area has 2 slots for 3 xbots; the free xbots that do not fit wait where they are, on a lane in the way`.
-- **A station on a lane**: a shuttle held there blocks the lane. Put stations beside the lanes.
+- **A dock on a lane**: a shuttle held there blocks the lane. Put docks beside the lanes.
 - **A turn spot over a lane**: it blocks the lane while an xbot turns there.
 
 See [Laying out lanes](line-mode.md#laying-out-lanes).

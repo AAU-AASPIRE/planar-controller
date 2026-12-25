@@ -170,7 +170,7 @@ def test_without_cascade_each_shuttle_is_brought_up_on_its_own_and_only_once_the
     assert table.state == ModuleState.STOPPED and one.state == ModuleState.ABORTED
 def test_reset_routes_the_shuttles_into_the_loading_queue():
     """Verify Reset places shuttles in the loading queue."""
-    cell = Cell({1: c(7, 1), 2: c(4, 0), 3: c(6, 1)}, loading_station=(0.06, 0.06))
+    cell = Cell({1: c(7, 1), 2: c(4, 0), 3: c(6, 1)}, loading_dock=(0.06, 0.06))
     assert cell.table.command("Reset", "") == (True, ErrorID.NONE)
     assert cell.run(1, lambda: cell.table.state == ModuleState.RESETTING)
     assert [cmd for cmd in cell.sim.commands if cmd[2] == "auto"], "one auto routing command"
@@ -183,7 +183,7 @@ def test_reset_routes_the_shuttles_into_the_loading_queue():
 
 def test_a_stop_during_resetting_stops_the_auto_routing():
     """Verify Stop during Reset cancels auto routing."""
-    cell = Cell({1: c(7, 1), 2: c(4, 0)}, loading_station=(0.06, 0.06))
+    cell = Cell({1: c(7, 1), 2: c(4, 0)}, loading_dock=(0.06, 0.06))
     assert cell.table.command("Reset", "") == (True, ErrorID.NONE)
     cell.run(1.0)
     assert cell.table.command("Stop", "") == (True, ErrorID.NONE)
@@ -198,7 +198,7 @@ def test_more_shuttles_than_one_auto_routing_command_takes_are_lined_up_by_the_p
     """Verify oversized loading groups fall back to planned placement."""
     table = Layout(cols=4, rows=3)  # 8 x 6 slots
     xbots = {k + 1: c(7 - k % 4, 5 - k // 4) for k in range(12)}  # the far corner, 4 x 3
-    cell = Cell(xbots, layout=table, loading_station=(0.06, 0.06), idle_rz=math.radians(90))
+    cell = Cell(xbots, layout=table, loading_dock=(0.06, 0.06), idle_rz=math.radians(90))
     assert cell.table.command("Reset", "") == (True, ErrorID.NONE)
     assert cell.run(60, lambda: cell.table.state == ModuleState.IDLE)
     assert not [cmd for cmd in cell.sim.commands if cmd[2] == "auto"], "no auto routing for 12"
@@ -214,7 +214,7 @@ def test_a_boxed_in_shuttle_keeps_its_slot_while_the_others_line_up_and_turn():
     slots = [(6, 3), (2, 4), (3, 4), (7, 2), (6, 5), (5, 3), (0, 1), (4, 5), (2, 3), (0, 3)]
     angles = [180, 0, -90, 90, 180, 90, 0, 180, 0, 180]
     cell = Cell({k + 1: c(*s) for k, s in enumerate(slots)}, layout=Layout(cols=4, rows=3),
-                loading_station=(0.06, 0.06), idle_rz=math.radians(90))
+                loading_dock=(0.06, 0.06), idle_rz=math.radians(90))
     for k, deg in enumerate(angles):
         cell.sim.xbots[k + 1].rz = math.radians(deg)
     assert cell.table.command("Reset", "") == (True, ErrorID.NONE)
@@ -225,7 +225,7 @@ def test_a_boxed_in_shuttle_keeps_its_slot_while_the_others_line_up_and_turn():
 
 def test_reset_turns_every_shuttle_to_the_idle_orientation():
     """Verify Reset aligns shuttles with the idle orientation."""
-    cell = Cell({1: c(7, 1), 2: c(4, 0), 3: c(6, 1)}, loading_station=(0.06, 0.06), idle_rz=math.radians(90))
+    cell = Cell({1: c(7, 1), 2: c(4, 0), 3: c(6, 1)}, loading_dock=(0.06, 0.06), idle_rz=math.radians(90))
     cell.sim.xbots[2].rz = math.radians(-90)
     cell.sim.xbots[3].rz = math.radians(180)
     assert cell.table.command("Reset", "") == (True, ErrorID.NONE)

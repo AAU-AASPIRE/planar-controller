@@ -14,9 +14,9 @@ variable.
 | `OPCUA_ENDPOINT` | `--endpoint` | `opc.tcp://0.0.0.0:4840/` | Without Docker: where the OPC UA server listens. |
 | `SHUTTLES` | `--shuttles` | the ids the PMC knows | The xbot ids to offer as shuttles, e.g. `1,2,3`. Xbots on the table that are not offered still take part in planning, but nobody here moves them (see [pinned xbots](planner.md#pinned-xbots)). |
 | `AUTOSTART` | `--autostart` | `0` | `1`: Reset and Start the table when the controller starts, and keep trying every 10 s while the PMC is not there yet. `0`: the table waits Stopped for Reset and Start over OPC UA. |
-| `DISPLACE_HELD` | `--displace-held` | `0` | `1`: the planner may push occupied shuttles that are not moving out of the way. Leave it at `0` when a station may be working on a shuttle that stands still. |
+| `DISPLACE_HELD` | `--displace-held` | `0` | `1`: the planner may push occupied shuttles that are not moving out of the way. Leave it at `0` when a module may be working on a shuttle that stands still. |
 | `BLOCKED_TIMEOUT_S` | `--blocked-timeout` | `0` | Seconds a move may go without any motion arriving before it fails with Blocked (20). `0`: it waits until the way is free, or until it is stopped. |
-| `LOADING_STATION` | `--loading-station` | empty | `X,Y` in mm, e.g. `60,180`. The free xbots queue up on the slots nearest to it, the first one on it, and the table's Reset sends them there. Empty: a free xbot stays where it was. See [the loading queue](planner.md#the-loading-queue). |
+| `LOADING_DOCK` | `--loading-dock` | empty | `X,Y` in mm, e.g. `60,180`. The free xbots queue up on the slots nearest to it, the first one on it, and the table's Reset sends them there. Empty: a free xbot stays where it was. See [the loading queue](planner.md#the-loading-queue). |
 | `IDLE_RZ` | `--idle-rz` | empty | Degrees, a multiple of 90, e.g. `0`. The free xbots are turned to it, and the table's Reset turns every shuttle to it. Empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA. |
 | `MODE` | `--mode` | `free` | `free`: the xbots may travel anywhere on the table. `line`: only on the lanes of `LINE_LAYOUT`. `auto`: `line` if the layout has lanes, else `free`. See [Line mode](line-mode.md). |
 | `LINE_LAYOUT` | `--line-layout` | empty | The layout: lanes, an idle area, or both (free mode uses only the idle area), a JSON file (in Docker, a file in `config/`) or an `http(s)://` URL, e.g. the `$value` of a `PlanarRouting` collection in an AAS. Read again at every Reset of the table. |
@@ -72,13 +72,13 @@ another.
 
 ## Examples
 
-**Free mode, a loading station at the infeed.** The free shuttles queue up along the table's
+**Free mode, a loading dock at the infeed.** The free shuttles queue up along the table's
 edge from (60, 180) mm, facing east, and the controller brings the table up by itself:
 
 ```bash
 PMC_IP=192.168.10.100
 AUTOSTART=1
-LOADING_STATION=60,180
+LOADING_DOCK=60,180
 IDLE_RZ=0
 ```
 
@@ -99,7 +99,7 @@ MODE=line
 LINE_LAYOUT=http://aas-env:8081/submodels/<base64url submodel id>/submodel-elements/PlanarRouting/$value
 ```
 
-**Zones**, to take xbots off at a service corner and slow down at the filling station:
+**Zones**, to take xbots off at a service corner and slow down at the filling dock:
 
 ```bash
 ZONES=config/zones.json

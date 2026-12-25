@@ -11,7 +11,7 @@ extend it, e.g. with a driver for another kind of table.
 | `planar/opcua_server.py` | The OPC UA address space, built from the modules; methods run the controller's code in worker threads. |
 | `planar/statemachines.py` | The generic module level, as in the lab's generated IEC 61499 modules: `Occupation`, `Module` (the PackML state machine), `Skill` (the skill core), `Procedure`, `ErrorID`. It knows nothing about tables. |
 | `planar/modules.py` | `PlanarController`: the table and shuttle modules wired to the coordinator. Their procedures, the `MoveToPosition` skill, the equipment commands, and which xbots are pinned. |
-| `planar/coordinator.py` | `Coordinator`: turns tasks into plans and plans into motions, every 20 ms. Turns, stations, claims, the loading queue, Hold, zones, speed. |
+| `planar/coordinator.py` | `Coordinator`: turns tasks into plans and plans into motions, every 20 ms. Turns, docks, claims, the loading queue, Hold, zones, speed. |
 | `planar/mapf.py` | The multi-xbot path finder: LaCAM with PIBT, the dependencies between moves, the time estimate. |
 | `planar/coordinator_blended.py` | Optional experimental coordinator, selected with `PLANNER=blended`. Reuses the classic lifecycle and route search, but reserves and executes eligible pairs of straight runs as one rounded XY macro. |
 | `planar/rounded_path.py` | Quarter-circle path geometry and conservative swept footprint for the experimental executor and kinematic simulator. |
@@ -159,7 +159,7 @@ asyncio.run(main())
 ```
 
 `PlanarController` passes its other keyword arguments on to the `Coordinator`: `speed`, `accel`,
-`patience_s`, `loading_station`, `idle_rz`, `line_spec`, `line_source`, `zones`, and
+`patience_s`, `loading_dock`, `idle_rz`, `line_spec`, `line_source`, `zones`, and
 `displace_held` for the modules.
 
 `Layout` assumes 240 mm flyways and 120 mm xbots by default. The flyway size must be a whole

@@ -42,7 +42,7 @@ cd planar-controller
 | `--pmc-ip IP` | the PMC's address (empty: search the local network) |
 | `--port N` | the OPC UA port (4840) |
 | `--shuttles LIST` | the xbot ids to offer, e.g. `1,2,3` (empty: the ones the PMC knows) |
-| `--loading-station X,Y` | in mm: the free xbots queue up there, and a Reset sends them there |
+| `--loading-dock X,Y` | in mm: the free xbots queue up there, and a Reset sends them there |
 | `--idle-rz DEG` | a multiple of 90: the free xbots are turned to it, and a Reset turns them all |
 | `--mode free\|line`, `--line-layout FILE\|URL` | anywhere on the table, or only on the lanes of a line layout |
 | `--autostart` / `--no-autostart` | Reset and Start the table when the controller starts, or leave it Stopped (the default) |
@@ -96,7 +96,7 @@ table, and the shuttles follow:
 
 1. `PlanarTable/Module/Reset`: the table's Resetting connects to the PMC and takes mastership.
    It recovers xbots the PMC switched off after an accident, and levitates the xbots. With a
-   loading station, it then sends the shuttles into the loading queue. The table turns Idle
+   loading dock, it then sends the shuttles into the loading queue. The table turns Idle
    (4), and each shuttle runs its own Resetting and turns Idle.
 2. `PlanarTable/Module/Start`: the table and every shuttle turn Execute (6).
 
@@ -191,6 +191,6 @@ class built the same way, and longer examples.
 
 ## Next steps
 
-- Set up a loading station, the idle orientation, line mode or zones:
+- Set up a loading dock, the idle orientation, line mode or zones:
   [Configuration](configuration.md).
 - Everything a client can see and call: [OPC UA interface](opcua-interface.md).

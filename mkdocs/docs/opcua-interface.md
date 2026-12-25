@@ -124,7 +124,7 @@ The table is its shuttles' parent:
 - **The table's Resetting** connects to the PMC and takes mastership. It recovers the xbots the
   PMC switched off after an accident, and levitates the xbots (waiting up to 30 s for the PMC).
   It reads the table's layout from the PMC, reads `LINE_LAYOUT` again, defines the zones, and
-  reads each xbot's payload. With a loading station, it then sends the shuttles into the loading
+  reads each xbot's payload. With a loading dock, it then sends the shuttles into the loading
   queue with the PMC's own auto routing, and with `IdleRz` set it turns them to it. A Stop
   meanwhile stops them. It fails with the ErrorID of what went wrong: PmcNotConnected (27),
   MastershipLost (32), PmcError (22, e.g. the PMC not ready in 30 s), LineLayoutInvalid (31),
@@ -221,7 +221,7 @@ Blocked (20) and Interrupted (7) leave the xbot fit: the next Start is taken.
 | `PMC/Holes` | String | the missing flyways as `"<column>,<row>"`, apart by spaces, e.g. `"2,1"`; empty when none |
 | `PMC/Flyways/Flyway_<c>_<r>/PowerConsumption` | Double | W; added at the first Reset, read every 5 s, NaN until read |
 | `PMC/Flyways/Flyway_<c>_<r>/CpuTemperature`, `AmplifierTemperature`, `MotorTemperature` | Double | °C, likewise. Planar Motor's simulator reports 0. |
-| `LoadingQueue` | String | the free shuttles waiting in the loading queue, ready, the one on the loading station first, apart by spaces, e.g. `"PlanarShuttle3 PlanarShuttle1"`: the one to occupy for the next product. Empty without a loading station. |
+| `LoadingQueue` | String | the free shuttles waiting in the loading queue, ready, the one on the loading dock first, apart by spaces, e.g. `"PlanarShuttle3 PlanarShuttle1"`: the one to occupy for the next product. Empty without a loading dock. |
 | `IdleRz` | Double, writable | degrees, a multiple of 90: the orientation the free shuttles are turned to; NaN: as they are. Any other value is not taken and reads back as it was. Starts as `IDLE_RZ`. |
 | `SetSpeed(Session, Speed, Acceleration)` | method | every xbot's speed (m/s) and acceleration (m/s²) at most. 0 or NaN sets that one back to `XBOT_SPEED` or `XBOT_ACCEL`. Whoever may command the table. See [Speed and payload](speed-and-payload.md). |
 | `Speed`, `Acceleration` | Double | the table's, as they are now |

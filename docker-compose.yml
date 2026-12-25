@@ -26,7 +26,7 @@ services:
       MQTT_URL: ${MQTT_URL:-}
       DISPLACE_HELD: ${DISPLACE_HELD:-0}
       BLOCKED_TIMEOUT_S: ${BLOCKED_TIMEOUT_S:-0}
-      LOADING_STATION: ${LOADING_STATION:-}
+      LOADING_DOCK: ${LOADING_DOCK:-}
       IDLE_RZ: ${IDLE_RZ:-}
       MODE: ${MODE:-free}
       PLANNER: ${PLANNER:-classic}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from line_scenario import MotionCheck, Report, read_stations, run_line, summary
+from line_scenario import MotionCheck, Report, read_docks, run_line, summary
 from planar.layout import Layout
 from planar.lines import Lines, load
 from planar.modules import PlanarController
@@ -26,14 +26,14 @@ def free_port():
         return s.getsockname()[1]
 
 
-async def _line(agents, products, seed, loading_station=None, sample=False, places=None, turn_speed=20.0,
+async def _line(agents, products, seed, loading_dock=None, sample=False, places=None, turn_speed=20.0,
                 hold_every=None, **kw):
     """Serve a simulated table, run the OPC UA product scenario and clean up its tasks and server."""
     # Three xbots on the flyway centres of the left column, as in the simulation tool; fast moves
     # (turns slow enough to be sampled when the shuttles are watched).
     sim = SimDriver(SIM, {1: (0.12, 0.12, 0.0), 2: (0.12, 0.36, 0.0), 3: (0.12, 0.60, 0.0)},
                     turn_speed=turn_speed, turn_accel=10 * turn_speed)
-    ctl = PlanarController(sim, [1, 2, 3], speed=2.0, accel=10.0, loading_station=loading_station, **kw)
+    ctl = PlanarController(sim, [1, 2, 3], speed=2.0, accel=10.0, loading_dock=loading_dock, **kw)
     ctl.coordinator.on_tick.insert(0, lambda: sim.advance(time.monotonic()))
     endpoint = f"opc.tcp://127.0.0.1:{free_port()}/"
     server = OpcUaServer(ctl, endpoint)
@@ -55,14 +55,14 @@ def _settings(path):
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
 
-INFEED = (0.06, 0.18)  # line_scenario.STATIONS["Infeed"], where the products are put on
+INFEED = (0.06, 0.18)  # line_scenario.DOCKS["Infeed"], where the products are put on
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("agents,products,seed,loading_station", [(3, 4, 1, None), (4, 3, 2, None), (3, 4, 3, INFEED)])
-def test_product_agents_run_the_line(agents, products, seed, loading_station):
+@pytest.mark.parametrize("agents,products,seed,loading_dock", [(3, 4, 1, None), (4, 3, 2, None), (3, 4, 3, INFEED)])
+def test_product_agents_run_the_line(agents, products, seed, loading_dock):
     """Verify concurrent product agents complete the production line over OPC UA."""
-    report, sim = asyncio.run(_line(agents, products, seed, loading_station))
+    report, sim = asyncio.run(_line(agents, products, seed, loading_dock))
     print(summary(report))
     assert not report.problems, report.problems
     assert not sim.collisions, sim.collisions[:3]
@@ -82,7 +82,7 @@ def test_each_layout_of_config_layouts_runs_the_line(folder):
     assert settings["MODE"] == "line"
     assert Path(settings["LINE_LAYOUT"]).as_posix() == f"config/layouts/{folder.name}/layout.json"
     idle_rz = math.radians(float(settings["IDLE_RZ"])) if settings.get("IDLE_RZ") else None
-    report, sim = asyncio.run(_line(3, 4, 1, sample=True, places=read_stations(folder / "stations.json"),
+    report, sim = asyncio.run(_line(3, 4, 1, sample=True, places=read_docks(folder / "docks.json"),
                                     turn_speed=6.0, line_spec=load(str(folder / "layout.json")), idle_rz=idle_rz))
     print(summary(report))
     assert not report.problems, report.problems
@@ -96,7 +96,7 @@ def test_each_layout_of_config_layouts_runs_the_line(folder):
 def test_the_line_runs_on_with_the_table_held_now_and_then_and_nothing_moves_while_it_is():
     """Verify periodic table Holds stop motion without preventing line completion."""
     folder = LAYOUTS[0]
-    report, sim = asyncio.run(_line(3, 3, 1, sample=True, places=read_stations(folder / "stations.json"),
+    report, sim = asyncio.run(_line(3, 3, 1, sample=True, places=read_docks(folder / "docks.json"),
                                     turn_speed=6.0, line_spec=load(str(folder / "layout.json")),
                                     idle_rz=math.radians(180), hold_every=3.0))
     print(summary(report))

@@ -13,7 +13,7 @@
 #   --pmc-ip IP       the PMC's address (empty: search the local network)
 #   --port N          the OPC UA port (4840)
 #   --shuttles LIST   the xbot ids to offer, e.g. 1,2,3 (empty: the ones the PMC knows)
-#   --loading-station X,Y  in mm: free xbots queue up there, and a Reset sends them there
+#   --loading-dock X,Y  in mm: free xbots queue up there, and a Reset sends them there
 #   --idle-rz DEG     a multiple of 90: free xbots are turned to it, and a Reset turns them all
 #   --mode free|line  anywhere on the table, or only on the lanes of --line-layout (free)
 #   --line-layout FILE|URL  line mode: the layout, a file in config/ (config/NAME.json) or a URL
@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
         --pmc-ip) SETTINGS[PMC_IP]="$2"; shift 2 ;;
         --port) SETTINGS[OPCUA_PORT]="$2"; shift 2 ;;
         --shuttles) SETTINGS[SHUTTLES]="$2"; shift 2 ;;
-        --loading-station) SETTINGS[LOADING_STATION]="$2"; shift 2 ;;
+        --loading-dock) SETTINGS[LOADING_DOCK]="$2"; shift 2 ;;
         --idle-rz) SETTINGS[IDLE_RZ]="$2"; shift 2 ;;
         --mode) SETTINGS[MODE]="$2"; shift 2 ;;
         --line-layout) SETTINGS[LINE_LAYOUT]="$2"; shift 2 ;;

@@ -1,18 +1,18 @@
 # Line layouts to test with
 
-Each folder is a line-mode layout with stations for the product agents of
+Each folder is a line-mode layout with docks for the product agents of
 `tests/line_scenario.py` (Infeed, Filling, Stoppering, Capping, Outfeed, in that order):
 
 | File | |
 | --- | --- |
 | `layout.json` | the controller's `LINE_LAYOUT` (see [Line mode](../../README.md#line-mode)) |
-| `stations.json` | `{"<station>": [x mm, y mm, rz deg]}`, where the agents send the shuttles |
+| `docks.json` | `{"<dock>": [x mm, y mm, rz deg]}`, where the agents send the shuttles |
 | `controller.env` | the controller's settings for it: `MODE=line`, `LINE_LAYOUT`, and e.g. `IDLE_RZ` |
 | `README.md` | what it is for, the map, what a run showed |
 
 | Layout | |
 | --- | --- |
-| [clockwise-outwards](clockwise-outwards/) | one-way clockwise round the edge, each station facing its module, a turn spot on every edge flyway |
+| [clockwise-outwards](clockwise-outwards/) | one-way clockwise round the edge, each dock facing its module, a turn spot on every edge flyway |
 
 ## Testing one
 
@@ -52,5 +52,5 @@ exits 1 on any problem.
 Make a folder with the four files. Draw the layout in the AAS Web UI's Configurator (Shuttle
 routing) or by hand; `python -c "from planar.lines import load, Lines; from planar.layout import
 Layout; print(Lines(load('config/layouts/<name>/layout.json'), Layout(4, 3, frozenset({(2, 1)}))).describe())"`
-checks it fits the table and draws it. Put each station on a slot of no lane, beside one (a
-station on a lane blocks it while the shuttle there is held).
+checks it fits the table and draws it. Put each dock on a slot of no lane, beside one (a
+dock on a lane blocks it while the shuttle there is held).

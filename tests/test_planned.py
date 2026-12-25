@@ -1,6 +1,6 @@
 """Planned mode (planar.planned) on the lab's table: the route graph's rules, plans routed in priority order
 around each other in space and time, executed by dependencies on the simulated driver, re-planned when a
-station is late and when a unit is rerouted."""
+dock is late and when a unit is rerouted."""
 import itertools
 import json
 import math
@@ -39,7 +39,7 @@ def requests(g, n=5):
 
 
 class Line:
-    """The table in planned mode on the simulated driver; the stations send go after their step's time
+    """The table in planned mode on the simulated driver; the docks send go after their step's time
     (times slow for a filler: slower than booked)."""
 
     def __init__(self, n=5, slow=1.0, seed=1):
@@ -65,7 +65,7 @@ class Line:
             for xid, track in self.table.executor.tracks.items():
                 s = self.table.executor.current(xid)
                 if s is not None and s.kind == "dwell" and track.dwell_since is not None and s.visit.hold and not track.go:
-                    slow = self.slow if s.visit.station.startswith("Fill") else 1.0
+                    slow = self.slow if s.visit.dock.startswith("Fill") else 1.0
                     need = self.took.setdefault(s.visit.id, s.visit.duration * slow * self.rng.uniform(0.9, 1.1))
                     if self.t - track.dwell_since >= need:
                         self.table.go(xid, self.t)
@@ -81,17 +81,17 @@ class Line:
 
 # --- the graph -----------------------------------------------------------------------------------
 
-def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
+def test_the_lab_graph_has_its_docks_queues_and_turn_spots():
     g = graph()
-    assert set(g.stations) == {"Infeed", "Filling", "Stoppering2", "Stoppering", "Capping", "Inspection", "Outfeed"}
-    assert g.stations["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3")
+    assert set(g.docks) == {"Infeed", "Filling", "Stoppering2", "Stoppering", "Capping", "Inspection", "Outfeed"}
+    assert g.docks["Stoppering"].queue == ("Q:Stoppering:1", "Q:Stoppering:2", "Q:Stoppering:3")
     spots = [p for p in g.places.values() if p.kind == "spot"]
     assert len(spots) == 2 and all(len(p.cells) == 4 for p in spots)           # a turn takes the whole flyway
     # a queue is joined only at its tail, and only moves forward to the dock
     into = {e.frm for edges in g.out.values() for e in edges if e.to == "Q:Stoppering:1"}
     assert into == {"Q:Stoppering:2"}
     assert {e.to for e in g.out["Q:Stoppering:1"]} == {"D:Stoppering"}
-    # off the ring only by the stations' entries and exits, and the turn spots; the fillers side by side, a
+    # off the ring only by the docks' entries and exits, and the turn spots; the fillers side by side, a
     # flyway each
     assert {e.to for e in g.out["1,2"]} == {"1,3", "D:Filling", "T:360,360"}
     assert {e.to for e in g.out["1,4"]} == {"1,5", "D:Stoppering2", "T:360,600"}
@@ -100,8 +100,8 @@ def test_the_lab_graph_has_its_stations_queues_and_turn_spots():
 
 @pytest.mark.parametrize("change, message", [
     ({"turnSpots": [[240, 360]]}, "not a flyway's centre"),
-    ({"stations": {**SPEC["stations"], "Filling": {**SPEC["stations"]["Filling"], "dock": [180, 540, 90]}}}, "on a lane"),
-    ({"stations": {**SPEC["stations"], "Filling": {**SPEC["stations"]["Filling"], "queue": [[180, 420]]}}}, "on a lane"),
+    ({"docks": {**SPEC["docks"], "Filling": {**SPEC["docks"]["Filling"], "point": [180, 540, 90]}}}, "on a lane"),
+    ({"docks": {**SPEC["docks"], "Filling": {**SPEC["docks"]["Filling"], "queue": [[180, 420]]}}}, "on a lane"),
 ])
 def test_a_layout_against_the_rules_is_refused(change, message):
     with pytest.raises(LineError, match=message):
@@ -131,21 +131,21 @@ def test_turns_only_on_turn_spots_and_queues_first_come_first_served():
             if s.kind == "turn":
                 assert g.places[s.frm].kind == "spot"
             if s.kind == "move" and g.places[s.to].kind == "queue":
-                assert g.places[s.frm].kind == "queue" or s.to == g.stations[g.places[s.to].station].queue[-1]
-        for v, _, _, _ in tl.visits():         # at the dock with the station's orientation
+                assert g.places[s.frm].kind == "queue" or s.to == g.docks[g.places[s.to].dock].queue[-1]
+        for v, _, _, _ in tl.visits():         # at the dock with the dock's orientation
             dwell = next(s for s in tl.steps if s.kind == "dwell" and s.visit is v)
-            want = g.stations[v.station].rz
+            want = g.docks[v.dock].rz
             assert want is None or dwell.rz % 360 == want % 360        # (None: the Infeed, the Outfeed: any)
-    for name, st in g.stations.items():
-        tail = st.queue[-1] if st.queue else st.dock
+    for name, st in g.docks.items():
+        tail = st.queue[-1] if st.queue else st.place
         joined = sorted((s.t1, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "move" and s.to == tail
                         and name != "Infeed")
-        served = sorted((s.t0, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "dwell" and s.visit.station == name
+        served = sorted((s.t0, tl.xid) for tl in together.values() for s in tl.steps if s.kind == "dwell" and s.visit.dock == name
                         and name != "Infeed")
         assert [x for _, x in joined] == [x for _, x in served]
 
 
-def test_a_higher_priority_goes_first_at_a_shared_station():
+def test_a_higher_priority_goes_first_at_a_shared_dock():
     g = graph()
 
     def at_filling(priorities):
@@ -157,7 +157,7 @@ def test_a_higher_priority_goes_first_at_a_shared_station():
                         end="Infeed")]
         out, failed = Planner(g).plan(reqs)
         assert not failed
-        return {x: next(b for v, a, b, c in out[x].visits() if v.station == "Filling") for x in out}
+        return {x: next(b for v, a, b, c in out[x].visits() if v.dock == "Filling") for x in out}
     near_first = at_filling((1, 0))
     assert near_first[2] < near_first[1]
     # unit 1 above: unit 2, nearer, gives way and is filled after it
@@ -175,7 +175,7 @@ def test_in_a_queue_first_come_first_served_whatever_the_priority():
             Request(3, 2, "Q:Infeed:2", 0.0, visits(), end="Infeed")]
     out, failed = Planner(g).plan(reqs)
     assert not failed
-    at = lambda x, name: next(b for v, a, b, c in out[x].visits() if v.station == name)
+    at = lambda x, name: next(b for v, a, b, c in out[x].visits() if v.dock == name)
     assert at(1, "Infeed") < at(2, "Infeed") < at(3, "Infeed")
     assert at(1, "Filling") < at(2, "Filling") < at(3, "Filling")
     assert not [c for a, b in itertools.combinations(out.values(), 2) for c in conflicts(a, b)]
@@ -205,19 +205,19 @@ def test_executed_on_the_simulated_table_by_dependencies_without_a_collision():
     for xid in range(1, 6):
         assert [d for _, _, d in line.events(xid, "arrived")] == \
             ["Infeed", "Filling", STOPS[xid - 1], "Capping", "Inspection", "Outfeed"]
-        # it left a station only after the product agent's go (the Outfeed: not held)
+        # it left a dock only after the product agent's go (the Outfeed: not held)
         gone = [t for t, _, _ in line.events(xid, "go")]
         left = [t for t, _, d in line.events(xid, "left") if d != "Outfeed"]
         assert len(gone) == len(left) and all(g <= l for g, l in zip(gone, left))
-        # and about when the table said it would get there: the stations' times vary by 10 % (seen: at
-        # most 1.7 s late at the sixth station)
+        # and about when the table said it would get there: the docks' times vary by 10 % (seen: at
+        # most 1.7 s late at the sixth dock)
         arrived = [t for t, _, _ in line.events(xid, "arrived")]
         assert all(abs(a - p[1]) < 2.5 for a, p in zip(arrived, line.planned[xid]))
     turns = {round(abs(rz) * 180 / 3.141592653589793) for _, rz in line.sim.turns}
     assert turns == {90}
 
 
-def test_a_station_slower_than_booked_makes_the_table_re_plan_and_all_still_get_through():
+def test_a_dock_slower_than_booked_makes_the_table_re_plan_and_all_still_get_through():
     line = Line(slow=1.8, seed=3)
     assert line.run()
     assert line.sim.collisions == []
@@ -231,7 +231,7 @@ def test_a_unit_rerouted_after_a_failed_step_goes_straight_to_the_outfeed():
     def fail_at_filling(line):
         track = line.table.executor.tracks[3]
         s = line.table.executor.current(3)
-        if s is not None and s.kind == "dwell" and s.visit.station == "Filling" and track.dwell_since is not None \
+        if s is not None and s.kind == "dwell" and s.visit.dock == "Filling" and track.dwell_since is not None \
                 and line.t - track.dwell_since > 2.0:
             line.hooks.clear()
             line.table.reroute(3, [Visit("Outfeed", 2.0, hold=False)], line.t)
@@ -272,18 +272,18 @@ def test_unused_flyways_have_no_places_and_nothing_may_lie_in_them():
         RouteGraph(layout_of(spec), {**spec, "unused": [[4, 0]]})
 
 
-def test_one_station_in_front_of_a_flyway():
-    with pytest.raises(LineError, match=r"in front of flyway \(0, 1\), as Filling's: one station in front of a flyway"):
-        graph(stations={**SPEC["stations"], "Stoppering2": {"dock": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
+def test_one_dock_in_front_of_a_flyway():
+    with pytest.raises(LineError, match=r"in front of flyway \(0, 1\), as Filling's: one dock in front of a flyway"):
+        graph(docks={**SPEC["docks"], "Stoppering2": {"point": [60, 420, 90], "entry": [[180, 420]], "exit": [[180, 420]]}})
 
 
-def test_free_mode_any_neighbour_the_ring_its_way_and_every_station_from_every_other():
+def test_free_mode_any_neighbour_the_ring_its_way_and_every_dock_from_every_other():
     from planar.planned import layout_of
     spec = json.loads((ROOT / "config" / "routes" / "sim-full.json").read_text(encoding="utf-8"))
     g = RouteGraph(layout_of(spec), spec)
     assert g.free and len(g.buffers) == 8
-    names = list(g.stations)
-    assert all(g.travel(g.stations[a].dock, g.stations[b].dock, station=b) < float("inf")
+    names = list(g.docks)
+    assert all(g.travel(g.docks[a].place, g.docks[b].place, dock=b) < float("inf")
                for a in names for b in names if a != b)
     links = {(e.frm, e.to) for edges in g.out.values() for e in edges}
     assert ("2,2", "3,2") in links and ("3,2", "2,2") in links            # free slots: both ways
@@ -291,7 +291,7 @@ def test_free_mode_any_neighbour_the_ring_its_way_and_every_station_from_every_o
     assert ("6,3", "6,2") in links and ("6,2", "6,3") in against          # the ring's right side: down, up slower
     assert ("6,3", "D:Inspection") in links                               # a dock from a free neighbour
     assert ("D:Inspection", "Q:Inspection:1") not in links                # not back into its own queue
-    # a shuttle not visiting the station is kept out of its places
+    # a shuttle not visiting the dock is kept out of its places
     assert not g.allowed("Q:Inspection:1", "Outfeed") and g.allowed("Q:Inspection:1", "Inspection")
 
 
@@ -301,7 +301,7 @@ def _corner_clear_turned(**changes):
     spec = json.loads((ROOT / "config" / "routes" / "sim-full-corner-clear-turned.json").read_text(encoding="utf-8"))
     spec = {**spec, **changes.pop("top", {})}
     for name, st in changes.items():
-        spec["stations"] = {**spec["stations"], name: {**spec["stations"][name], **st}}
+        spec["docks"] = {**spec["docks"], name: {**spec["docks"][name], **st}}
     return layout_of(spec), spec
 
 
@@ -313,7 +313,7 @@ def test_fine_cells_change_nothing_where_every_place_is_on_the_slots():
     assert set(fine.places) == set(coarse.places)
     links = lambda g: {(e.frm, e.to, e.against) for edges in g.out.values() for e in edges}
     assert links(fine) == links(coarse)
-    assert fine.spot_stations == coarse.spot_stations
+    assert fine.spot_docks == coarse.spot_docks
     # a place on a slot: the 2 x 2 fine cells under it; a dock between two slots: its own 2 x 2 (not the 4 x 2 of
     # the two coarse cells it straddles)
     assert all(len(p.cells) == 4 for p in fine.places.values() if p.kind != "spot")
@@ -351,12 +351,12 @@ def test_fine_a_dock_on_a_flyway_s_centre_is_found_there_not_its_turn_spot():
     from planar.planned import layout_of
     spec = json.loads((ROOT / "config" / "routes" / "lab-places.json").read_text(encoding="utf-8"))
     g = RouteGraph(layout_of(spec), spec)
-    on_spots = [n for n, st in g.stations.items()
-                if f"T:{round(g.places[st.dock].x * 1000)},{round(g.places[st.dock].y * 1000)}" in g.places]
+    on_spots = [n for n, st in g.docks.items()
+                if f"T:{round(g.places[st.place].x * 1000)},{round(g.places[st.place].y * 1000)}" in g.places]
     assert len(on_spots) == 4
-    for st in g.stations.values():
-        p = g.places[st.dock]
-        assert g.place_at(p.x, p.y) == st.dock and g.place_at(p.x + 0.001, p.y) == st.dock
+    for st in g.docks.values():
+        p = g.places[st.place]
+        assert g.place_at(p.x, p.y) == st.place and g.place_at(p.x + 0.001, p.y) == st.place
 
 
 def test_free_mode_plans_routed_in_priority_order_do_not_collide():
@@ -379,14 +379,14 @@ def test_a_strict_lane_is_one_way_without_exception():
         assert any(e.against for edges in g.out.values() for e in edges) is against, name
 
 
-def test_turns_where_four_flyways_meet_and_a_turn_that_blocks_a_station_costs_more():
+def test_turns_where_four_flyways_meet_and_a_turn_that_blocks_a_dock_costs_more():
     from planar.planned import layout_of
     spec = json.loads((ROOT / "config" / "routes" / "sim-full-turnaware.json").read_text(encoding="utf-8"))
     g = RouteGraph(layout_of(spec), spec)
     spots = {p.name for p in g.places.values() if p.kind == "spot"}
     assert {"T:240,480", "T:720,240"} <= spots and "T:120,360" in spots       # junctions and flyway centres
-    assert g.spot_stations["T:240,480"] == frozenset()                        # a junction's square: no station's
-    assert g.spot_stations["T:120,360"] == {"Filling"}                        # Filling's flyway: its dock, queue
+    assert g.spot_docks["T:240,480"] == frozenset()                        # a junction's square: no dock's
+    assert g.spot_docks["T:120,360"] == {"Filling"}                        # Filling's flyway: its dock, queue
     assert g.turn_blocking == 2.0
     with pytest.raises(LineError, match="flyway's centre or where four flyways meet"):
         RouteGraph(layout_of(spec), {**spec, "turnSpots": [[300, 300]]})
@@ -439,7 +439,7 @@ def test_a_shuttle_that_turns_back_waits_for_the_one_that_came_in_behind_it(back
     assert ex.ready(back, 2)
 
 
-def test_a_goal_only_got_to_over_another_station_s_dock_is_given_up_without_a_search():
+def test_a_goal_only_got_to_over_another_dock_s_dock_is_given_up_without_a_search():
     """Stoppering at N1 between Capping's and Inspection's docks: nobody drives over those, so its dock is out of
     reach on an empty table too, which is seen without expanding a state (each plan searched its whole limit)."""
     from planar.autolayout import _spec
@@ -454,7 +454,7 @@ def test_a_goal_only_got_to_over_another_station_s_dock_is_given_up_without_a_se
     assert planner._route(Request(1, 0, "D:Filling", 90.0, [], end="Stoppering2"), Reservations(), "D:Stoppering2")
 
 
-def test_in_its_station_s_queue_a_shuttle_bound_further_up_it_moves_only_up_the_queue():
+def test_in_its_dock_s_queue_a_shuttle_bound_further_up_it_moves_only_up_the_queue():
     """sim-full-centred-straight, the Infeed's queue along the bottom: a shuttle on its 4th place sent to the
     3rd, which another leaves only later, waits where it is and moves up one place, not out round the middle
     and back in along the queue with a run-up (as quick or a little quicker, timed alone)."""
@@ -474,4 +474,4 @@ def test_in_its_station_s_queue_a_shuttle_bound_further_up_it_moves_only_up_the_
     res = Reservations()
     res.add(2, g.places["Q:Infeed:3"].cells, 0.0, INF, static=True)
     tl = Planner(g)._route(Request(9, 0, "Q:Infeed:4", 90.0, [], end="Infeed"), res, "Q:Infeed:2")
-    assert tl is not None and any(g.places[s.to].station != "Infeed" for s in tl.steps if s.kind == "move")
+    assert tl is not None and any(g.places[s.to].dock != "Infeed" for s in tl.steps if s.kind == "move")

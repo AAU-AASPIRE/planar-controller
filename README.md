@@ -40,7 +40,7 @@ cd planar-controller
 | `--pmc-ip IP` | the PMC's address (empty: search the local network) |
 | `--port N` | the OPC UA port (4840) |
 | `--shuttles LIST` | the xbot ids to offer, e.g. `1,2,3` (empty: the ones the PMC knows) |
-| `--loading-station X,Y` | in mm: free xbots queue up there, and a Reset sends them there (`LOADING_STATION`) |
+| `--loading-dock X,Y` | in mm: free xbots queue up there, and a Reset sends them there (`LOADING_DOCK`) |
 | `--idle-rz DEG` | a multiple of 90: free xbots are turned to it, and a Reset turns them all (`IDLE_RZ`) |
 | `--mode free\|line\|auto`, `--line-layout FILE\|URL` | anywhere on the table, only on the lanes of a line layout, or as the layout says (`MODE`, `LINE_LAYOUT`; see [Line mode](#line-mode)) |
 | `--autostart` / `--no-autostart` | Reset and Start the table when the controller starts, or leave it Stopped (the default) |
@@ -71,7 +71,7 @@ docker compose down              # stop
 | `CASCADE` | `1` | `0`: the table's Reset, Start and Clear do not reach the shuttles; each is commanded on its own, as the line plans it (Stop and Abort always reach them) |
 | `DISPLACE_HELD` | `0` | `1`: the planner may push occupied shuttles that are not moving |
 | `BLOCKED_TIMEOUT_S` | `0` | seconds a move may wait without getting closer before it fails with Blocked (20); `0`: it waits until the way is free or it is stopped |
-| `LOADING_STATION` | empty | `X,Y` in mm, e.g. `60,180`: the xbots nobody holds queue up there, and the table's Reset sends them there (see below); empty: an xbot nobody holds stays where it was |
+| `LOADING_DOCK` | empty | `X,Y` in mm, e.g. `60,180`: the xbots nobody holds queue up there, and the table's Reset sends them there (see below); empty: an xbot nobody holds stays where it was |
 | `IDLE_RZ` | empty | degrees, a multiple of 90, e.g. `0`: the xbots nobody holds are turned to it, and the table's Reset turns every shuttle to it; empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA |
 | `MODE` | `free` | `free`: the xbots may travel anywhere on the table; `line`: only on the lanes of `LINE_LAYOUT` (see [Line mode](#line-mode)); `auto`: `line` if the layout has lanes, else `free` |
 | `LINE_LAYOUT` | empty | the layout (lanes, an idle area, or both; in free mode only its idle area is used), a file in `config/` (e.g. `config/line-layout.json`) or an `http(s)://` URL to fetch it from at start-up |
@@ -173,7 +173,7 @@ Namespace `urn:aau:smartproductionlab:planar`. Modules: `PlanarTable` and `Plana
 | `Equipment/PMC/Flyways/Flyway_<c>_<r>/PowerConsumption`, `CpuTemperature`, `AmplifierTemperature`, `MotorTemperature` | the table: each flyway's power (W) and temperatures (°C), read every 5 s; added at the first Reset, NaN until read (the simulator reports 0) |
 | `Equipment/Zones/<name>/State`, `Xbots`; `Deactivate`, `Activate` `(Session)` | the table, with `ZONES`: the PMC's state of the zone and the xbots inside (ids apart by spaces); switch it off and on (see [Zones](#zones)) |
 | `Equipment/ZoneProblem` | the table: why the last Reset did not define the zones; empty when it did |
-| `Equipment/LoadingQueue` | the table: the free shuttles waiting at the loading station (and turned to `IdleRz`), the one on it first, apart by spaces (e.g. `"PlanarShuttle3 PlanarShuttle1"`): the one to occupy for the next product; empty without `LOADING_STATION` |
+| `Equipment/LoadingQueue` | the table: the free shuttles waiting at the loading dock (and turned to `IdleRz`), the one on it first, apart by spaces (e.g. `"PlanarShuttle3 PlanarShuttle1"`): the one to occupy for the next product; empty without `LOADING_DOCK` |
 | `Equipment/IdleRz` | the table, writable: the orientation in degrees free shuttles are turned to, a multiple of 90; NaN: as they are. Another value is not taken and reads back as it was. Starts as `IDLE_RZ` |
 | `Equipment/SetSpeed(Session, Speed, Acceleration)`; `Speed`, `Acceleration` | the table: how fast every xbot moves at most (m/s, m/s²; 0 or NaN: `XBOT_SPEED`, `XBOT_ACCEL` again), whoever may command the table; and what it is now. See [Speed](#speed) |
 | `Equipment/Mode`, `Equipment/LineLayout` | the table: `free` or `line`, and in line mode the layout's JSON as it was read (empty in free mode) |
@@ -202,7 +202,7 @@ Abort is taken from anyone.
   `CASCADE=0`: then Reset, Start and Clear are each shuttle's own, its Reset with the table Idle
   or in Execute, its Start with the table in Execute; Hold and Unhold still reach them).
 - The table's Resetting connects to the PMC, takes mastership, recovers the xbots the PMC switched
-  off after an accident, levitates the xbots and, with `LOADING_STATION`, sends every shuttle into
+  off after an accident, levitates the xbots and, with `LOADING_DOCK`, sends every shuttle into
   the loading queue with the PMC's auto routing (one command, up to 10 xbots; with more, or if the
   PMC refuses, the planner lines them up during the Resetting). The auto routing does not turn the
   xbots, so with `IdleRz` set the Resetting then turns each shuttle to it on a flyway centre before
@@ -275,7 +275,7 @@ State 3, ... , `Release(id)`.
 ## How the xbots move
 
 - The planner works on slots one xbot wide (120 mm, 2 × 2 per flyway). An xbot on a slot centre
-  covers that slot; anywhere else (a station pose between slots, a flyway centre) it covers every
+  covers that slot; anywhere else (a dock pose between slots, a flyway centre) it covers every
   slot it overlaps, and others go around.
 - A move whose straight line is free (nothing in the box it sweeps, at most 16 slots) is one
   straight move, slots or not (not in line mode: there it keeps to the lanes).
@@ -289,13 +289,13 @@ State 3, ... , `Release(id)`.
 - A new plan is made as soon as anything changes (a request, an xbot taken or let go, a claim),
   without stopping the others: an xbot on its way is planned on from where its motion ends, and
   nobody enters a slot it has still to leave until it has left it.
-- Idle xbots nobody holds go back to where they were, or with `LOADING_STATION` queue up there:
-  the first on the slot under the station, the others on the slots nearest to it, along the
+- Idle xbots nobody holds go back to where they were, or with `LOADING_DOCK` queue up there:
+  the first on the slot under the dock, the others on the slots nearest to it, along the
   table's edge rather than into the table. When the first is taken, the queue closes up with as
   few moves as it can. With `IdleRz` set, an idle xbot nobody holds that is turned otherwise
-  (released after a turned station, or `IdleRz` changed) turns to it on the nearest clear flyway;
+  (released after a turned dock, or `IdleRz` changed) turns to it on the nearest clear flyway;
   a request for it replaces the turn at once.
-- An xbot whose shuttle is occupied and not moving is never pushed (a station may be working on
+- An xbot whose shuttle is occupied and not moving is never pushed (a module may be working on
   it), nor one whose shuttle is not in Idle or Execute. If such xbots wall a target off, the move
   waits until they leave (or fails with Blocked after `BLOCKED_TIMEOUT_S`, if that is set).
 - Requests for the same place are served in the order they were made: a younger one waits, on a
@@ -343,7 +343,7 @@ stops.
 
 ## Payload
 
-A station that puts something on a shuttle (filling, a part) tells the PMC what it now carries:
+A module that puts something on a shuttle (filling, a part) tells the PMC what it now carries:
 `PlanarShuttle<N>/Equipment/Xbot/SetPayload(Session, PayloadKg, CgHeight)`, the shuttle's
 occupant, while the shuttle is not moving. The PMC tunes its control to the payload and says how
 fast the xbot may accelerate with it (`MaxAcceleration`); the xbot's moves then keep to that when
@@ -368,7 +368,7 @@ it was told, so only a real table slows a loaded xbot down.
 ```
 
 `from` and `to` are opposite corners in mm (best on flyway edges); `speed` (0 to 1, default 1)
-scales the speed and acceleration of every xbot inside, e.g. near a station. Over OPC UA, each is
+scales the speed and acceleration of every xbot inside, e.g. near a dock. Over OPC UA, each is
 `PlanarTable/Equipment/Zones/<name>`:
 
 - `Deactivate(Session)` switches it off: the PMC fences it and switches off the xbots inside
@@ -419,10 +419,10 @@ I>>+>>^#     #        a slot of no lane
   lanes meet or cross an xbot may change from one to the other; between two lane slots side by
   side there is no way but along a lane. The lanes together must lead from every lane slot to
   every other (with one-way lanes too), or the table's Reset fails with ErrorID 31.
-- **Targets off the lanes** (a station beside them) are reached from the nearest lane slot, the
+- **Targets off the lanes** (a dock beside them) are reached from the nearest lane slot, the
   shortest way across slots of no lane, and left the same way; only the xbot going there or
-  coming from there drives on those slots. Keep stations off the lanes: a shuttle held at a
-  station on a lane blocks the lane until it is released.
+  coming from there drives on those slots. Keep docks off the lanes: a shuttle held at a
+  dock on a lane blocks the lane until it is released.
 - **turnSpots**: the points xbots turn on, each a flyway's centre or a point where four flyways
   meet, e.g. `[720, 480]` (the PMC turns an xbot nowhere else; another point in a flyway stands
   for its centre). A turn claims the square one flyway wide around the spot, so a turn spot on a
@@ -434,12 +434,12 @@ I>>+>>^#     #        a slot of no lane
   anywhere, and the free ones queue in the idle area, out of the others' way. With `MODE=auto` lanes drawn or
   removed later switch between line and free mode at the table's next Reset.
 - **idleArea**: a line like a lane's: the loading queue in order, its first point the loading
-  position (`LOADING_STATION` is not used). The xbots nobody holds wait there, reached and left
+  position (`LOADING_DOCK` is not used). The xbots nobody holds wait there, reached and left
   like a target off the lanes. Without it, an idle xbot goes back to where it was. Give it a slot
   for every xbot on the table: a free xbot that does not fit waits where it is, and on a one-way
   lane that soon blocks the others (the controller warns at the Reset when it is too small).
 - An idle xbot nobody holds is pushed only along the lanes; one waiting for its turn spot or
-  station to clear stays where it is (for up to 5 s, then it lets go of its claim for a while, so
+  dock to clear stays where it is (for up to 5 s, then it lets go of its claim for a while, so
   the ones in its way can get out).
 - Laying out lanes: xbots on a lane one slot wide cannot pass each other, so two-way lanes jam
   as soon as several xbots go opposite ways on them (in the simulated tests, 8 xbots on a single
@@ -454,7 +454,7 @@ I>>+>>^#     #        a slot of no lane
   or one that does not fit the table, fails the Reset with ErrorID 31 and the reason in
   `Equipment/LineLayoutProblem`; a server that cannot be reached leaves the one read before.
   `config/line-layout.example.json` is the layout above; `config/` is mounted into the container.
-- **Layouts to test with** are in [`config/layouts/`](config/layouts/), each with stations for
+- **Layouts to test with** are in [`config/layouts/`](config/layouts/), each with docks for
   the product agents of `tests/line_scenario.py` and the controller's settings for it
   (`controller.env`). `pytest` runs the agents on each on the simulated table, and
   `python tests/line_scenario.py --layout config/layouts/<name>` against a running controller
@@ -486,26 +486,26 @@ I>>+>>^#     #        a slot of no lane
 
 ## Planned mode
 
-Instead of being sent somewhere step by step, the table can be given each unit's plan (its stations in
+Instead of being sent somewhere step by step, the table can be given each unit's plan (its docks in
 order, their booked times, its priority) and route every shuttle's way through them in space and time
 (`planar/planned.py`). It routes along a directed route graph of lanes, docks, queues and turn spots
 (`config/routes/`). The routes are made in priority order, each around the ones above it, and run by
-dependencies. At a station a shuttle waits for its product agent's go, and the table routes all again when
-a station is late or a unit is rerouted. A library and a demo so far (`tools/demo_planned.py`, on the
+dependencies. At a dock a shuttle waits for its product agent's go, and the table routes all again when
+a dock is late or a unit is rerouted. A library and a demo so far (`tools/demo_planned.py`, on the
 simulated driver or Planar Motor's simulator), not yet behind the OPC UA interface:
 [planned mode](mkdocs/docs/planned-mode.md).
 
-A route layout can be made from where the stations are, instead of by hand (`planar/autolayout.py`, about a
-second): the docks at the stations' points, and waiting places shared by all shuttles, chosen so that a shuttle
-finds a way from every station to every other with all the other places taken. The Infeed gets a queue only where
-there are too few waiting places for every shuttle. At each station `ready_places` names the free place beside the dock
+A route layout can be made from where the modules stand, instead of by hand (`planar/autolayout.py`, about a
+second): the docks at the modules' points, and waiting places shared by all shuttles, chosen so that a shuttle
+finds a way from every dock to every other with all the other places taken. The Infeed gets a queue only where
+there are too few waiting places for every shuttle. At each dock `ready_places` names the free place beside the dock
 where the next shuttle for it waits, turned as the dock wants. Docks near each other with nothing between them have a
 direct way. It says in plain words what is not
 good about a layout, also about one made by hand. With `"service": [x, y]`, the line's service point, the free place
 near it is kept for a shuttle that a person takes off the table, and the others are chosen as if one stood there:
 
 ```bash
-python -m planar.autolayout stations.json --out layout.json      # {"table": {...}, "stations": {"Filling": [360, 900, 0], ...}}
+python -m planar.autolayout docks.json --out layout.json      # {"table": {...}, "docks": {"Filling": [360, 900, 0], ...}}
 python -m planar.autolayout --check config/routes/lab.json
 ```
 
@@ -535,7 +535,7 @@ python -m planar.autolayout --check config/routes/lab.json
 | `planar/coordinator.py` | turns tasks into plans and plans into motions |
 | `planar/mapf.py` | the multi-xbot planner |
 | `planar/lines.py` | line mode: the layout, its slot graph and who may use which slots |
-| `planar/autolayout.py` | a route layout made from where the stations are, and what is not good about one |
+| `planar/autolayout.py` | a route layout made from where the modules stand, and what is not good about one |
 | `planar/zones.py` | the zones of `ZONES` |
 | `planar/layout.py` | the table: flyways, holes, slots, footprints, boxes |
 | `planar/driver.py` | what the coordinator needs from a PMC; a driver for another kind of table implements its `connect`, `read`, `move`, `rotate` and `stop`, the rest is optional |
@@ -554,7 +554,7 @@ python tests/stress_contention.py 40      # 480 runs: many xbots, one place, in 
 `tests/line_scenario.py` is a production line driven through OPC UA only: product agents, each
 with its own client and session, occupy the first free shuttle in the loading queue (or whichever
 is free without one), take it clockwise through
-Infeed, Filling, Stoppering, Capping and Outfeed (stations at or near the edge of the 4 x 3
+Infeed, Filling, Stoppering, Capping and Outfeed (docks at or near the edge of the 4 x 3
 simulation table), send the product straight to the Outfeed when a step fails, and release the
 shuttle there. `tests/test_line.py` runs it on the simulated driver; against a running
 controller and the PMC (or its simulation tool):

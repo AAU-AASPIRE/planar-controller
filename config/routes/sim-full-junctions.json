@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full: a shuttle turns only where four flyways meet (six points one row in from the edge, near the stations); none of their squares holds a station's dock or queue, so a turn never blocks a station.",
+  "comment": "A variant of sim-full: a shuttle turns only where four flyways meet (six points one row in from the edge, near the docks); none of their squares holds a dock or queue, so a turn never blocks a dock.",
   "table": {
     "cols": 4,
     "rows": 3,
@@ -68,9 +68,9 @@
       420
     ]
   ],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -103,7 +103,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         90
@@ -116,7 +116,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         90
@@ -129,7 +129,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         0
@@ -142,7 +142,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         0
@@ -155,7 +155,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         420,
         -90
@@ -172,7 +172,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null

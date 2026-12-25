@@ -1,4 +1,4 @@
-"""The route layout made from where the stations are (planar.autolayout): docks at the points, a queue and waiting
+"""The route layout made from where the modules stand (planar.autolayout): docks at the points, a queue and waiting
 places in nobody's way, and what is not good about a layout said in plain words."""
 import json
 import math
@@ -28,9 +28,9 @@ def graph(laid):
 @pytest.mark.parametrize("shuttles", [1, 3, 6])
 def test_the_lab_as_it_stands_gets_a_layout_in_which_nobody_is_in_the_way(shuttles):
     laid = lay_out(TABLE, LAB, shuttles)
-    stations = laid.spec["stations"]
-    assert {n: tuple(st["dock"]) for n, st in stations.items()} == LAB          # the docks are the modules' points
-    assert "queue" not in stations["Infeed"] and len(laid.spec["buffers"]) >= 1  # they wait anywhere, in any order,
+    docks = laid.spec["docks"]
+    assert {n: tuple(st["point"]) for n, st in docks.items()} == LAB          # the docks are the modules' points
+    assert "queue" not in docks["Infeed"] and len(laid.spec["buffers"]) >= 1  # they wait anywhere, in any order,
     assert len(standing(laid.spec)) >= shuttles                                 # and all of them fit at the start
     assert laid.left_out == {} and laid.problems == [] and assess(graph(laid), shuttles) == []
 
@@ -40,41 +40,41 @@ def test_the_lab_as_it_stands_gets_a_layout_in_which_nobody_is_in_the_way(shuttl
 def test_a_module_is_reached_at_each_of_the_six_places(place, dock):
     laid = lay_out(TABLE, {"Infeed": LAB["Infeed"], "Outfeed": LAB["Outfeed"], "Module": dock})
     assert laid.left_out == {} and not any("no way" in p for p in laid.problems), (place, laid.problems)
-    assert graph(laid).travel("D:Infeed", "D:Module", station="Module") < math.inf
+    assert graph(laid).travel("D:Infeed", "D:Module", dock="Module") < math.inf
 
 
-def test_the_same_stations_always_give_the_same_layout():
+def test_the_same_docks_always_give_the_same_layout():
     assert lay_out(TABLE, LAB).spec == lay_out(TABLE, LAB).spec
 
 
-def test_a_station_that_cannot_be_served_is_left_out_and_why_is_said():
+def test_a_dock_that_cannot_be_served_is_left_out_and_why_is_said():
     laid = lay_out(TABLE, {**LAB, "Beside": (60, 300, 90), "Robot": (-370, 120, None)})
-    assert set(laid.spec["stations"]) == set(LAB)
+    assert set(laid.spec["docks"]) == set(LAB)
     assert "same flyway as Stoppering's" in laid.left_out["Beside"]
     assert "not on the table" in laid.left_out["Robot"]
     with pytest.raises(LineError, match="no Infeed on the table: its point"):
         lay_out(TABLE, {**LAB, "Infeed": (-370, 120, None)})
 
 
-def test_a_station_two_others_shut_in_is_not_laid_out_and_the_first_given_stays():
+def test_a_dock_two_others_shut_in_is_not_laid_out_and_the_first_given_stays():
     """N1 between W3 and N2, modules that reach 60 and 120 mm: nobody drives over their docks, so none gets to N1's (a
     simulated line kept it, and its first vial waited at the Infeed for ever: 24 Dec 2026)."""
     ends = {"Infeed": LAB["Infeed"], "Outfeed": LAB["Outfeed"]}
     corner, beside = (120, 900, 0), {"Capping": (120, 600, 90), "Inspection": (360, 840, 0)}
     laid = lay_out(TABLE, {**ends, **beside, "Filling": corner}, 1)
-    assert set(laid.spec["stations"]) == {*ends, *beside} and laid.problems == []
+    assert set(laid.spec["docks"]) == {*ends, *beside} and laid.problems == []
     assert laid.left_out["Filling"].startswith("shut in by Capping and Inspection: ")
     laid = lay_out(TABLE, {**ends, "Filling": corner, **beside}, 1)               # there first: the last one is left out
-    assert set(laid.spec["stations"]) == {*ends, "Filling", "Capping"}
+    assert set(laid.spec["docks"]) == {*ends, "Filling", "Capping"}
     assert laid.left_out == {"Inspection": "it would shut Filling in: no shuttle could get there or leave"}
 
 
 def test_too_many_shuttles_for_the_table_are_said_to_be():
-    stations = {**LAB, "Reject": (600, 840, None), "Filling": (60, 600, 90), "Stoppering": (360, 900, 0),
+    docks = {**LAB, "Reject": (600, 840, None), "Filling": (60, 600, 90), "Stoppering": (360, 900, 0),
                 "Capping": (120, 360, 90), "Stoppering2": (600, 600, -90), "Inspection": (600, 360, -90)}
-    stations.pop("Infeed")
+    docks.pop("Infeed")
     with pytest.raises(LineError, match="no room on the table for 7 shuttles"):
-        lay_out(TABLE, {"Infeed": LAB["Infeed"], **stations, "Inspection2": (120, 840, 0)}, 7)
+        lay_out(TABLE, {"Infeed": LAB["Infeed"], **docks, "Inspection2": (120, 840, 0)}, 7)
 
 
 def test_a_flyway_missing_from_the_table_is_gone_round_or_what_it_blocks_is_said():
@@ -91,7 +91,7 @@ def test_a_shuttle_gets_away_again_from_every_waiting_place():
                            "Stoppering2": (60, 600, 90)}, 4)
     assert len(laid.spec["buffers"]) >= 3 and not any("waiting place at" in p for p in laid.problems)
     laid.spec["buffers"] = [[60, 300]]
-    laid.spec["stations"]["Infeed"]["queue"] = [[180, 300], [180, 420], [300, 420]]
+    laid.spec["docks"]["Infeed"]["queue"] = [[180, 300], [180, 420], [300, 420]]
     assert any(p.startswith("from the waiting place at (60, 300) mm there is no way to Capping, Filling")
                for p in assess(graph(laid), 4))
 
@@ -106,8 +106,8 @@ def test_a_hand_made_layout_is_assessed_too():
 
 
 def test_from_the_command_line(tmp_path, capsys):
-    given, out = tmp_path / "stations.json", tmp_path / "layout.json"
-    given.write_text(json.dumps({"table": {"cols": 3, "rows": 4}, "stations": LAB}), encoding="utf-8")
+    given, out = tmp_path / "docks.json", tmp_path / "layout.json"
+    given.write_text(json.dumps({"table": {"cols": 3, "rows": 4}, "docks": LAB}), encoding="utf-8")
     assert main([str(given), "--out", str(out)]) == 0
     assert "good:" in capsys.readouterr().out
     assert main(["--check", str(out)]) == 0
@@ -123,9 +123,9 @@ def test_a_running_table_stops_takes_the_new_layout_and_goes_on():
     table.connect([1, 2])
     done, t = {}, 0.0
 
-    def go(xid, station, g):
-        p = g.places[g.stations[station].dock]
-        table.submit(xid, SimpleNamespace(x=p.x, y=p.y, rz=0.0), lambda ok, error, _: done.setdefault((xid, station), ok))
+    def go(xid, dock, g):
+        p = g.places[g.docks[dock].place]
+        table.submit(xid, SimpleNamespace(x=p.x, y=p.y, rz=0.0), lambda ok, error, _: done.setdefault((xid, dock), ok))
 
     def run(until, limit):
         nonlocal t
@@ -170,11 +170,11 @@ def test_a_shuttle_does_not_leave_a_dock_into_a_corner_it_only_gets_out_of_over_
 def test_no_waiting_place_is_in_the_way_from_the_queue_onto_the_dock():
     """Found in simulation, 24 Dec 2026: with six shuttles the Infeed gets a queue of one place, off the dock's corner; the way
     from it onto the dock is a diagonal, and a waiting place beside it was grazed: the first shuttle there shut the Infeed."""
-    stations = {**{n: LAB[n] for n in ("Infeed", "Outfeed")}, "Stoppering": (120, 900, 0), "Capping": (120, 600, 90),
+    docks = {**{n: LAB[n] for n in ("Infeed", "Outfeed")}, "Stoppering": (120, 900, 0), "Capping": (120, 600, 90),
                 "Filling": (60, 360, 90), "Inspection": (600, 600, -90), "Stoppering 2": (360, 900, 0)}
-    laid = lay_out(TABLE, stations, 6)
+    laid = lay_out(TABLE, docks, 6)
     assert not any("queue" in p and "in the way" in p for p in laid.problems)
-    laid.spec["stations"]["Infeed"]["queue"], laid.spec["buffers"] = [[420, 180]], [[420, 60]]
+    laid.spec["docks"]["Infeed"]["queue"], laid.spec["buffers"] = [[420, 180]], [[420, 60]]
     assert "the waiting place at (420, 60) mm is in the way of the Infeed's queue" in assess(graph(laid), 6)
 
 
@@ -187,16 +187,16 @@ def test_a_place_for_service_is_near_its_point_nobody_waits_there_and_a_shuttle_
     assert "service" not in lay_out(TABLE, LAB, 3).spec
 
 
-def test_a_station_has_a_ready_place_beside_its_dock_where_a_shuttle_shuts_nobody_s_way():
+def test_a_dock_has_a_ready_place_beside_it_where_a_shuttle_shuts_nobody_s_way():
     g = graph(lay_out(TABLE, LAB, 6))
     ready, ways = ready_places(g), _Ways(g)
     assert set(ready) == {"Stoppering", "Filling", "Stoppering2", "Capping"}            # not the ends: turned any way there
-    docks = [st.dock for st in g.stations.values()]
-    for station, place in ready.items():
-        p, dock = g.places[place], g.places[g.stations[station].dock]
-        assert math.dist((p.x, p.y), (dock.x, dock.y)) <= 0.31 and not p.cells & dock.cells
-        for a in g.stations:                                # with a shuttle there, still a way from every station to every other
-            assert set(ways.trips(a, ways.taken([*docks, place]))) == set(g.stations) - {a}, (station, a)
+    docks = [st.place for st in g.docks.values()]
+    for dock, place in ready.items():
+        p, at = g.places[place], g.places[g.docks[dock].place]
+        assert math.dist((p.x, p.y), (at.x, at.y)) <= 0.31 and not p.cells & at.cells
+        for a in g.docks:                                # with a shuttle there, still a way from every dock to every other
+            assert set(ways.trips(a, ways.taken([*docks, place]))) == set(g.docks) - {a}, (dock, a)
     x, y = (round(1000 * v) for v in (g.places[ready["Filling"]].x, g.places[ready["Filling"]].y))
     assert (x, y) == (540, 900)                             # along the edge: straight in once the dock is free
 
@@ -204,24 +204,24 @@ def test_a_station_has_a_ready_place_beside_its_dock_where_a_shuttle_shuts_nobod
 def test_two_docks_with_nothing_between_them_have_a_direct_way():
     line = {**LAB, "Inspection": (600, 360, -90), "Capping": (120, 840, 0)}
     g = graph(lay_out(TABLE, line, 3))
-    straight = {(a.station, g.places[e.to].station) for a in g.places.values() if a.kind == "dock"
+    straight = {(a.dock, g.places[e.to].dock) for a in g.places.values() if a.kind == "dock"
                 for e in g.out[a.name] if g.places[e.to].kind == "dock"}
     assert ("Inspection", "Outfeed") in straight and ("Outfeed", "Inspection") in straight
     assert ("Stoppering2", "Outfeed") not in straight                       # over Inspection's dock, and too far
-    start = g.places[g.stations["Inspection"].dock]
+    start = g.places[g.docks["Inspection"].place]
     route = Planner(g).route(Request(0, 0, start.name, -90, [Visit("Outfeed", 0.0, hold=False)]), Reservations())
-    assert [s.to for s in route.steps if s.kind == "move"] == [g.stations["Outfeed"].dock]
+    assert [s.to for s in route.steps if s.kind == "move"] == [g.docks["Outfeed"].place]
     # the waiting places are chosen as if there were none: all the ways are still there with every other dock taken
     without = {n: {**st, "exit": [p for p in st["exit"] if p not in [list(d[:2]) for d in line.values()]]}
-               for n, st in lay_out(TABLE, line, 3).spec["stations"].items()}
-    assert assess(RouteGraph(TABLE, {**lay_out(TABLE, line, 3).spec, "stations": without}), 3) == assess(g, 3)
+               for n, st in lay_out(TABLE, line, 3).spec["docks"].items()}
+    assert assess(RouteGraph(TABLE, {**lay_out(TABLE, line, 3).spec, "docks": without}), 3) == assess(g, 3)
 
 
 def test_a_shuttle_turns_in_the_dock_it_leaves_where_the_table_turns_one():
     line = {**LAB, "Capping": (120, 600, 90), "Filling": (60, 360, 90), "Stoppering": (660, 360, -90),
             "Stoppering2": (360, 900, 0), "Inspection": (120, 840, 0)}              # shut in behind Stoppering2, but for Capping
     g = graph(lay_out(TABLE, line, 3))
-    dock = {n: st.dock for n, st in g.stations.items()}
+    dock = {n: st.place for n, st in g.docks.items()}
     def way(taken):
         res = Reservations()
         res.add(9, taken, 0.0, math.inf, static=True)
@@ -242,8 +242,8 @@ def change(second, delay, first=(0.36, 0.90, 0.0), goes=("Stoppering", 90), limi
     wt, there = WindowedTable(g, sim, stable_s=0.5), {}
     wt.connect([1, 2, 3])
     wt.priority = lambda x: (3, 1, 2).index(x)
-    def send(x, station, rz):
-        d = g.places[g.stations[station].dock]
+    def send(x, dock, rz):
+        d = g.places[g.docks[dock].place]
         wt.submit(x, SimpleNamespace(x=d.x, y=d.y, rz=math.radians(rz)), lambda ok, e, _: there.setdefault(x, round(sim.now, 2)))
     send(1, *goes)
     send(2, "Filling", 0)

@@ -71,7 +71,7 @@ For example, 840 mm at 0.5 m/s and 2 m/s² takes 1.68 + 0.25 = 1.93 s.
 
 ## Payload
 
-A station that puts something on a shuttle (filling, a part) tells the PMC what it now carries:
+A module that puts something on a shuttle (filling, a part) tells the PMC what it now carries:
 
 `PlanarShuttle<N>/Equipment/Xbot/SetPayload(Session, PayloadKg, CgHeight)`: the payload in kg,
 and the height of its centre of gravity above the xbot in mm.

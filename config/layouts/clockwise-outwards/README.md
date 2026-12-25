@@ -2,7 +2,7 @@
 
 The 4 x 3 flyway table (the hole at flyway (2, 1) or not). The shuttles go round clockwise only,
 on the ring one slot in from the edge, and turn on the edge flyways' centres, half a flyway in
-from the edge. At each station a shuttle faces the module on that side of the table, so it turns
+from the edge. At each dock a shuttle faces the module on that side of the table, so it turns
 a quarter turn clockwise for every new side:
 
 ```
@@ -14,7 +14,7 @@ T^<<<<<T
 TTTTTTTT     north at the top
 ```
 
-| Station | Where (mm) | Side | Rz | |
+| Dock | Where (mm) | Side | Rz | |
 | --- | --- | --- | --- | --- |
 | Infeed | 60, 540 | west | 180 | loading: the head of the loading queue |
 | Filling | 300, 660 | north | 90 | |
@@ -23,7 +23,7 @@ TTTTTTTT     north at the top
 | Outfeed | 60, 180 | west | 180 | unloading, below the queue |
 
 The free shuttles wait in the queue facing the loading module (`IDLE_RZ=180`). A shuttle turns
-on the turn spot nearest to it, which is at the station it leaves: it goes on facing the next
+on the turn spot nearest to it, which is at the dock it leaves: it goes on facing the next
 side's module. A product discarded after a step goes straight to the Outfeed, turning +90 deg
 (after Filling) or half a turn (after Stoppering).
 

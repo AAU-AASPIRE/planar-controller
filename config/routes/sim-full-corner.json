@@ -10,13 +10,13 @@
     {"name": "ring", "points": [[180, 180], [180, 540], [780, 540], [780, 180], [180, 180]], "oneWay": true}
   ],
   "buffers": [[540, 300], [660, 300], [540, 420], [660, 420]],
-  "stations": {
-    "Infeed":     {"dock": [60, 60, null],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
-    "Filling":    {"dock": [60, 360, 90],    "queue": []},
-    "Stoppering2":   {"dock": [60, 600, 90],    "queue": []},
-    "Stoppering": {"dock": [360, 660, 0],    "queue": [[180, 660]]},
-    "Capping":    {"dock": [600, 660, 0],    "queue": []},
-    "Inspection": {"dock": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
-    "Outfeed":    {"dock": [900, 60, null],  "queue": [[900, 180]]}
+  "docks": {
+    "Infeed":     {"point": [60, 60, null],   "queue": [[180, 60], [300, 60], [420, 60], [540, 60], [660, 60]]},
+    "Filling":    {"point": [60, 360, 90],    "queue": []},
+    "Stoppering2":   {"point": [60, 600, 90],    "queue": []},
+    "Stoppering": {"point": [360, 660, 0],    "queue": [[180, 660]]},
+    "Capping":    {"point": [600, 660, 0],    "queue": []},
+    "Inspection": {"point": [900, 360, -90],  "queue": [[900, 540], [900, 660]]},
+    "Outfeed":    {"point": [900, 60, null],  "queue": [[900, 180]]}
   }
 }

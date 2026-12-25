@@ -167,7 +167,7 @@ class Agent:
 class Coordinator:
     """Plan and execute dependency-gated motion with shared locking and per-xbot claims."""
     def __init__(self, driver, lock, clock=time.monotonic, *, speed=0.5, accel=2.0, plan_timeout=0.5,
-                 plan_budget=0.05, patience_s=None, loading_station=None, idle_rz=None, line_spec=None,
+                 plan_budget=0.05, patience_s=None, loading_dock=None, idle_rz=None, line_spec=None,
                  line_source=None, zones=()):
         """Configure the driver, clock, routing constraints and SI motion limits."""
         self.driver = driver
@@ -197,8 +197,8 @@ class Coordinator:
         self.plan_timeout = plan_timeout
         self.plan_budget = plan_budget  # how long to look for a faster plan once one is found
         self.patience_s = patience_s
-        self.loading_station = loading_station  # (x, y): idle xbots queue up there
-        self.queue = []            # the queue's slots, the one on the station first
+        self.loading_dock = loading_dock  # (x, y): idle xbots queue up there
+        self.queue = []            # the queue's slots, the one on the dock first
         self.idle_rz = None        # idle xbots are turned to this (radians, a multiple of 90 deg)
         if idle_rz is not None and self.set_idle_rz(idle_rz) != ErrorID.NONE:
             raise ValueError(f"the idle orientation must be a multiple of 90 degrees, not {math.degrees(idle_rz):g}")
@@ -359,9 +359,9 @@ class Coordinator:
             if lines:
                 self.queue = list(idle)
             else:
-                self.queue = list(idle) or (self._queue_slots() if self.loading_station else [])
-            if self.loading_station and (lines or idle):
-                log.warning("the loading queue is the line layout's idleArea, not LOADING_STATION")
+                self.queue = list(idle) or (self._queue_slots() if self.loading_dock else [])
+            if self.loading_dock and (lines or idle):
+                log.warning("the loading queue is the line layout's idleArea, not LOADING_DOCK")
             self._update(readings, self.clock())
             log.info("PMC connected: table %dx%d flyways, holes %s, xbots %s", layout.cols, layout.rows,
                      sorted(layout.holes), sorted(readings))
@@ -787,18 +787,18 @@ class Coordinator:
     def _queue_slots(self):
         """Order loading-queue cells by distance, favouring table and hole edges."""
         layout = self.layout
-        sx, sy = self.loading_station
+        sx, sy = self.loading_dock
         head = layout.cell_at(sx, sy, tolerance=layout.pitch)
         if head is None:
             head = min(sorted(layout.cells), key=lambda c: math.dist(layout.center(c), (sx, sy)))
-            log.warning("the loading station (%.3f, %.3f) is not over a slot; the queue starts at %s", sx, sy, head)
+            log.warning("the loading dock (%.3f, %.3f) is not over a slot; the queue starts at %s", sx, sy, head)
         steps = steps_from(layout.adjacency, head)
         inside = lambda c: len(layout.adjacency[c]) == 4
         return sorted(steps, key=lambda c: (steps[c] + 2 * inside(c), len(layout.adjacency[c]),
                                             math.dist(layout.center(c), (sx, sy)), c))
 
     def queue_order(self):
-        """The xbots waiting in the loading queue, the one on the station first."""
+        """The xbots waiting in the loading queue, the one on the dock first."""
         at = {a.cell: a.xid for a in self.agents.values()
               if a.cell is not None and a.task is None and a.motion is None and self._is_mover(a)
               and not self._turned_wrong(a)}

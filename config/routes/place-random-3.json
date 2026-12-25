@@ -88,9 +88,9 @@
    1
   ]
  ],
- "stations": {
+ "docks": {
   "Infeed": {
-   "dock": [
+   "point": [
     60,
     180,
     90
@@ -119,7 +119,7 @@
    ]
   },
   "Filling": {
-   "dock": [
+   "point": [
     120,
     660,
     0
@@ -127,7 +127,7 @@
    "queue": []
   },
   "Stoppering2": {
-   "dock": [
+   "point": [
     900,
     120,
     -90
@@ -135,7 +135,7 @@
    "queue": []
   },
   "Stoppering": {
-   "dock": [
+   "point": [
     600,
     660,
     0
@@ -152,7 +152,7 @@
    ]
   },
   "Capping": {
-   "dock": [
+   "point": [
     840,
     660,
     0
@@ -160,7 +160,7 @@
    "queue": []
   },
   "Inspection": {
-   "dock": [
+   "point": [
     60,
     360,
     90
@@ -168,7 +168,7 @@
    "queue": []
   },
   "Outfeed": {
-   "dock": [
+   "point": [
     900,
     300,
     -90

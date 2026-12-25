@@ -403,7 +403,7 @@ def test_many_requests_at_once_for_one_place_are_served_in_the_order_they_were_m
             if xid not in arrived and len(h.results.get(xid, [])) == 1:
                 assert h.results[xid][0][0], h.results
                 arrived.append(xid)
-                h.run(1.0)  # the station works on it
+                h.run(1.0)  # the dock works on it
                 assert h.send(xid, *parks[xid]) == ErrorID.NONE
     assert arrived == [4, 2, 5, 1, 3]
     assert h.run(30, lambda: all(len(h.results[x]) == 2 for x in starts))
@@ -522,11 +522,11 @@ def test_a_claim_that_would_leave_no_way_out_is_not_made():
         assert h.coord._claim(a2, (STRIP.flyway_box((3, 0)),)), "one that leaves room is made"
 
 
-def test_idle_xbots_queue_up_at_the_loading_station():
+def test_idle_xbots_queue_up_at_the_loading_dock():
     """Verify free xbots form the loading queue."""
-    # The station is the slot (0, 1) on the left edge; the queue goes along the edges.
+    # The dock is the slot (0, 1) on the left edge; the queue goes along the edges.
     h = Harness(SIM, {1: (*c(7, 5), 0.0), 2: (*c(4, 0), 0.0), 3: (*c(6, 2), 0.0)},
-                loading_station=c(0, 1))
+                loading_dock=c(0, 1))
     assert h.coord.queue[:4] == [(0, 1), (0, 0), (0, 2), (1, 0)]
     assert h.run(30, lambda: {h.coord.agents[x].cell for x in (1, 2, 3)} == {(0, 1), (0, 0), (0, 2)}
                  and all(h.coord.agents[x].motion is None for x in (1, 2, 3)))
@@ -534,7 +534,7 @@ def test_idle_xbots_queue_up_at_the_loading_station():
         order = h.coord.queue_order()
     assert len(order) == 3 and h.coord.agents[order[0]].cell == (0, 1)
     # The first one is taken (occupied) for a product and sent off; the queue closes up, with
-    # the fewest moves: the one at (0, 2) onto the station, the one at (0, 0) stays.
+    # the fewest moves: the one at (0, 2) onto the dock, the one at (0, 0) stays.
     first, second, third = order
     h.coord.pin(first, True)
     sent = h.t
@@ -552,7 +552,7 @@ def test_idle_xbots_are_turned_to_the_idle_orientation_in_the_queue():
     """Verify queued idle xbots adopt the configured orientation."""
     q = math.radians(90)
     h = Harness(SIM, {1: (*c(7, 5), 0.0), 2: (*c(4, 0), q), 3: (*c(6, 2), -q)},
-                loading_station=c(0, 1), idle_rz=0.0)
+                loading_dock=c(0, 1), idle_rz=0.0)
     assert h.run(60, lambda: all(h.coord.agents[x].task is None and h.coord.agents[x].motion is None
                                  and abs(h.sim.xbots[x].rz) < 0.01 for x in (1, 2, 3))
                  and {h.coord.agents[x].cell for x in (1, 2, 3)} == {(0, 1), (0, 0), (0, 2)})

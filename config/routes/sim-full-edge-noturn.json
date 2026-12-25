@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full-edge for comparison: every station takes a shuttle turned any way (a round vial at the shuttle's centre is the same from every side), so no shuttle turns. Whether the stations allow it is the user's call; this measures what the turns cost.",
+  "comment": "A variant of sim-full-edge for comparison: every dock takes a shuttle turned any way (a round vial at the shuttle's centre is the same from every side), so no shuttle turns. Whether the docks allow it is the user's call; this measures what the turns cost.",
   "variant": "edge queues, inner ring, no turns",
   "table": {
     "cols": 4,
@@ -18,9 +18,9 @@
     ]
   ],
   "buffers": [],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -53,7 +53,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         null
@@ -70,7 +70,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         null
@@ -83,7 +83,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         null
@@ -100,7 +100,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         null
@@ -117,7 +117,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         420,
         null
@@ -138,7 +138,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null

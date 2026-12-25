@@ -1,6 +1,6 @@
 {
-  "comment": "The lab's 3 x 4 flyway table (720 x 960 mm) with the stations where the modules stand now (deploy places.yaml, 15 Dec 2026): each dock is its module's point in its AAS, where the module works on the product (the user, 21 Dec: the points and the shuttles aligned). Filling and Stoppering on the west side (flyways 1 and 2), Stoppering2 and Capping on the north side (flyways 0 and 1), Inspection on the east side (flyway 1); the Infeed under KUKA1's Place in the bottom left flyway, the Outfeed under KUKA4's Pick in the bottom right one. Docks on the 60 mm half lines (fine), each entered and left through the free slots beside it (entry, exit: a short move, straight or slanted). The Infeed's queue lies along the bottom row, entered from the Outfeed side; nothing else crosses it (lab.json's ran round the corner, an L that blocked the way up to Filling).",
-  "variant": "the stations where places.yaml has them (15 Dec), docks at the modules' points",
+  "comment": "The lab's 3 x 4 flyway table (720 x 960 mm) with the docks where the modules stand now (deploy places.yaml, 15 Dec 2026): each dock is its module's point in its AAS, where the module works on the product (the user, 21 Dec: the points and the shuttles aligned). Filling and Stoppering on the west side (flyways 1 and 2), Stoppering2 and Capping on the north side (flyways 0 and 1), Inspection on the east side (flyway 1); the Infeed under KUKA1's Place in the bottom left flyway, the Outfeed under KUKA4's Pick in the bottom right one. Docks on the 60 mm half lines (fine), each entered and left through the free slots beside it (entry, exit: a short move, straight or slanted). The Infeed's queue lies along the bottom row, entered from the Outfeed side; nothing else crosses it (lab.json's ran round the corner, an L that blocked the way up to Filling).",
+  "variant": "the docks where places.yaml has them (15 Dec), docks at the modules' points",
   "table": {
     "cols": 3,
     "rows": 4,
@@ -9,13 +9,13 @@
   "free": true,
   "fine": true,
   "buffers": [[300, 420], [300, 540]],
-  "stations": {
-    "Infeed": {"dock": [120, 120, null], "queue": [[300, 60], [420, 60]], "exit": [[180, 300], [300, 180]]},
-    "Filling": {"dock": [60, 360, 90], "entry": [[180, 300], [180, 420]], "exit": [[180, 420], [180, 300]]},
-    "Stoppering": {"dock": [60, 600, 90], "entry": [[180, 540], [180, 660]], "exit": [[180, 660], [180, 540]]},
-    "Stoppering2": {"dock": [120, 900, 0], "entry": [[180, 660], [300, 660]], "exit": [[300, 660], [180, 660]]},
-    "Capping": {"dock": [360, 840, 0], "entry": [[300, 660], [420, 660]], "exit": [[540, 780], [420, 660]]},
-    "Inspection": {"dock": [600, 360, -90], "entry": [[540, 540], [660, 540]], "exit": [[600, 120], [420, 300]]},
-    "Outfeed": {"dock": [600, 120, null], "entry": [[420, 180]], "exit": [[420, 180], [420, 60]]}
+  "docks": {
+    "Infeed": {"point": [120, 120, null], "queue": [[300, 60], [420, 60]], "exit": [[180, 300], [300, 180]]},
+    "Filling": {"point": [60, 360, 90], "entry": [[180, 300], [180, 420]], "exit": [[180, 420], [180, 300]]},
+    "Stoppering": {"point": [60, 600, 90], "entry": [[180, 540], [180, 660]], "exit": [[180, 660], [180, 540]]},
+    "Stoppering2": {"point": [120, 900, 0], "entry": [[180, 660], [300, 660]], "exit": [[300, 660], [180, 660]]},
+    "Capping": {"point": [360, 840, 0], "entry": [[300, 660], [420, 660]], "exit": [[540, 780], [420, 660]]},
+    "Inspection": {"point": [600, 360, -90], "entry": [[540, 540], [660, 540]], "exit": [[600, 120], [420, 300]]},
+    "Outfeed": {"point": [600, 120, null], "entry": [[420, 180]], "exit": [[420, 180], [420, 60]]}
   }
 }

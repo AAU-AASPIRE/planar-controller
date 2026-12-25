@@ -2,7 +2,7 @@
 
 This page explains how the controller turns `MoveToPosition` requests into motions of the
 xbots. It covers what the controller plans on, how it finds one plan for every xbot, how it
-executes the plan safely, and the special cases: turns, stations between slots, the loading
+executes the plan safely, and the special cases: turns, docks between slots, the loading
 queue, held xbots and zones. Line mode has [its own page](line-mode.md).
 
 The code is in `planar/coordinator.py` (the coordinator: requests, execution, the special
@@ -43,7 +43,7 @@ Every xbot on the table, offered as a shuttle or not, is in one of three situati
 
 - **On the lattice**: within 0.2 mm of a slot centre, square to the axes. It covers that slot,
   and the planner may move it.
-- **Docked**: anywhere else. That may be a station between slots, a flyway centre, an angle
+- **Docked**: anywhere else. That may be a dock between slots, a flyway centre, an angle
   off the axes, or wherever an Abort stopped it. It covers every slot its square overlaps, and
   the planner treats those slots as walls.
 - **Busy with a macro**: a straight move, a turn, or the last moves onto or off a pose between
@@ -67,12 +67,12 @@ Every xbot on the table, offered as a shuttle or not, is in one of three situati
     4. **Docked?** On a spot, it turns there when it is at the target and only the angle is
        left, or when the target's angle is a multiple of 90 degrees. Otherwise it steps onto
        the slot it covers that is nearest to where it goes. See
-       [Leaving a station](#leaving-a-station).
+       [Leaving a dock](#leaving-a-dock).
     5. **A turn is needed.** It goes to a spot, claims it, and turns there. See
        [Turns](#turns).
     6. **The target is a slot centre.** It wants that slot, and the planner takes it there.
     7. **The target is between slots.** It wants a slot from which its last moves lead in, and
-       claims the boxes those moves sweep. See [Stations between slots](#stations-between-slots).
+       claims the boxes those moves sweep. See [Docks between slots](#docks-between-slots).
 4. **The planner moves every xbot** toward the slot each wants ([below](#one-plan-for-every-xbot)).
    The coordinator executes the plan by its dependencies
    ([Executing a plan](#executing-a-plan)).
@@ -102,7 +102,7 @@ a zone that is switched off.
 Each xbot gets a goal slot, in this order:
 
 1. The xbots with a task, the oldest request first: the slot their task wants now (the target,
-   a slot by a spot, a way in to a station).
+   a slot by a spot, a way in to a dock).
 2. The free xbots: their places in the [loading queue](#the-loading-queue), or, without one, back
    to where they were.
 
@@ -179,7 +179,7 @@ The coordinator plans again at once whenever any of these changes:
 - the claims;
 - who has a task, and which slot each wants.
 
-That covers a new request, an xbot occupied or released, a turn or station claimed, and a zone
+That covers a new request, an xbot occupied or released, a turn or dock claimed, and a zone
 switched off. When the last plan left an xbot short of where it wants to be, the coordinator
 also plans again a second later.
 
@@ -359,9 +359,9 @@ to an absolute 180 degrees from -90, it turns 270 degrees, the long way. So the 
 it the difference from the xbot's angle instead. Turns run at 3 rad/s and 10 rad/s² whatever
 the speed settings.
 
-## Stations between slots
+## Docks between slots
 
-A station's pose need not be a slot centre. The xbot's last moves lead it there from a slot:
+A dock's pose need not be a slot centre. The xbot's last moves lead it there from a slot:
 
 - **Straight in**, from a slot the target covers, when the box that move sweeps is clear of
   the xbots that stay where they are and of every claim.
@@ -373,7 +373,7 @@ The xbot goes to a slot from which a way leads in, claims the boxes its last mov
 until they are clear, and drives in. Two docked xbots may stand side by side and touch, even
 sharing slots. Final moves are checked against the other xbots' real squares, not their slots.
 
-### Leaving a station
+### Leaving a dock
 
 From a docked pose, an xbot steps onto the slot it covers that is nearest to where it goes next.
 When every slot it covers is touched by another xbot, it first backs out sideways, one xbot
@@ -387,7 +387,7 @@ with it.
 
 ## Claims
 
-A turn, a straight move and the last moves into or out of a station sweep more than single
+A turn, a straight move and the last moves into or out of a dock sweep more than single
 slots. Before such a **macro**, the xbot **claims** the boxes it will sweep, and with them the
 slots they overlap. The planner then keeps the other xbots off those slots. An xbot that stands
 in another's claim may leave it, but nobody enters it. The macro starts when its boxes are clear.
@@ -400,7 +400,7 @@ Claims can still need each other's room. So a claim that has waited 5 s (`CLAIM_
 its boxes to clear gives way to an older claim that is still waiting, and claims again after
 another 5 s. In line mode, it lets go for 5 s instead, so the xbots in its way can get out.
 
-A straight move or a step off a station claims only when nothing is in its boxes or on its way
+A straight move or a step off a dock claims only when nothing is in its boxes or on its way
 into them, so it never waits.
 
 ## Requests for the same place
@@ -419,14 +419,14 @@ An xbot is free when nobody holds it: its shuttle is not occupied, or it is not 
 shuttle and the planner may move it. Free xbots keep out of the way:
 
 - Pushed aside by a plan, a free xbot comes back to its place when the plan is done.
-- Without a loading station, its place is where it was: the slot its last move ended on, or the
-  slot it stepped onto from a station.
+- Without a loading dock, its place is where it was: the slot its last move ended on, or the
+  slot it stepped onto from a dock.
 - A free xbot left between slots steps back onto the nearest slot.
 
 ### The loading queue
 
-With `LOADING_STATION` (or, in line mode, an idle area) the free xbots line up in a queue
-instead: the first on the slot under the station, the others on the slots nearest to it. A slot
+With `LOADING_DOCK` (or, in line mode, an idle area) the free xbots line up in a queue
+instead: the first on the slot under the dock, the others on the slots nearest to it. A slot
 inside the table counts two steps farther than one on the table's edge, or on a hole's edge. So
 the queue grows along the edges, rather than into the middle of the table where the others pass.
 
@@ -434,12 +434,12 @@ Places are handed out in the queue's order, each to the nearest free xbot not pl
 the first leaves the queue, the others close up with as few moves as possible.
 
 `PlanarTable/Equipment/LoadingQueue` names the shuttles waiting there and ready, the one on the
-station first: the one to occupy for the next product.
+dock first: the one to occupy for the next product.
 
 ### The idle orientation
 
 With `IdleRz` set, a free xbot turned otherwise turns to it on the nearest clear flyway centre.
-That happens when a shuttle is released at a station facing another way, or when `IdleRz` is
+That happens when a shuttle is released at a dock facing another way, or when `IdleRz` is
 changed. Such a turn is the coordinator's own task, and any request for the xbot replaces it at
 once. A turn that fails is not tried again for 10 s.
 
@@ -458,7 +458,7 @@ nothing of the lanes; the lanes apply from then on.
 The planner never pushes a **pinned** xbot. The modules decide which xbots are pinned, at the
 moment the planner plans:
 
-- A shuttle that is occupied and not moving is pinned: a station may be working on it. With
+- A shuttle that is occupied and not moving is pinned: a module may be working on it. With
   `DISPLACE_HELD=1`, such shuttles may be pushed too.
 - A shuttle whose module is not in Idle or Execute is pinned: Stopped, Held, Aborted, ...
 - An xbot that is not offered as a shuttle is pinned: nobody here may command it.

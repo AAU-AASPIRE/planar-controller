@@ -53,7 +53,7 @@ def test_the_window_counts_the_others_only_so_far_ahead_and_one_standing_for_goo
     assert res.safe_intervals({(2, 0)}, 1) == [(0.0, 9.0)]
 
 
-def test_goals_across_the_table_reached_without_a_collision_turned_as_the_stations_are():
+def test_goals_across_the_table_reached_without_a_collision_turned_as_the_docks_are():
     goals = {1: (660, 660, 0), 2: (540, 300, None), 3: (900, 420, -90)}   # Capping's dock, a buffer, Inspection's
     done, sim, wt = drive(goals)
     assert set(done) == {1, 2, 3} and all(ok for ok, _ in done.values())
@@ -144,7 +144,7 @@ def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_o
     right in front of its centre, so a shuttle turns on the centre and moves straight in and out."""
     g = _graph("sim-full-centred")
     for name in ("Filling", "Stoppering2", "Stoppering", "Capping", "Inspection"):
-        dock = g.places[g.stations[name].dock]
+        dock = g.places[g.docks[name].place]
         spot = [e.to for e in g.out[dock.name]]
         assert len(spot) == 1 and g.places[spot[0]].kind == "spot"
         s = g.places[spot[0]]
@@ -154,7 +154,7 @@ def test_a_dock_centred_on_its_flyway_is_entered_turned_from_the_flyway_centre_o
     assert done[1][0] and sim.collisions == []
 
 
-def test_with_straight_moves_it_goes_along_the_edge_to_the_next_station_not_round_the_ring():
+def test_with_straight_moves_it_goes_along_the_edge_to_the_next_dock_not_round_the_ring():
     """sim-full-centred-straight: from Inspection down the edge to the Outfeed, from Stoppering along the
     top edge to Capping, each one straight move; from Filling straight to the middle, turned there, and
     straight on up into Stoppering."""
@@ -172,7 +172,7 @@ def _hit_between_slots():
     """lab: 3 hit while moving, stopped at (136, 136) mm, between four slots by the Infeed (seen in
     aaspire-mas's quarantine test); 1 on Filling's dock."""
     g = _graph("lab")
-    dock = g.places[g.stations["Filling"].dock]
+    dock = g.places[g.docks["Filling"].place]
     sim = slow_driver({1: (dock.x, dock.y, 0.0), 3: (0.136, 0.136, 0.0)}, 1.0, g)
     sim.accident(3)
     wt = WindowedTable(g, sim)
@@ -194,7 +194,7 @@ def test_a_shuttle_switched_off_between_slots_holds_every_slot_it_covers():
     """Counted as on one slot, the others were routed through the rest it covers and stopped there for an
     obstacle, again and again. Now they go round it."""
     g, sim, wt, covered = _hit_between_slots()
-    out = g.places[g.stations["Outfeed"].dock]
+    out = g.places[g.docks["Outfeed"].place]
     done = []
     assert wt.submit(1, SimpleNamespace(x=out.x, y=out.y, rz=0.0), lambda ok, error, _: done.append(ok)) == 0
     t = _run(sim, wt, done, 30.0)
@@ -206,7 +206,7 @@ def test_a_shuttle_switched_off_between_slots_holds_every_slot_it_covers():
 def test_a_goal_on_a_slot_a_switched_off_shuttle_covers_is_given_back_blocked():
     """The Infeed's dock under it: no way there; the goal is given back, not driven into it."""
     g, sim, wt, covered = _hit_between_slots()
-    infeed = g.places[g.stations["Infeed"].dock]
+    infeed = g.places[g.docks["Infeed"].place]
     assert infeed.cells <= covered
     done = []
     assert wt.submit(1, SimpleNamespace(x=infeed.x, y=infeed.y, rz=0.0), lambda ok, error, _: done.append(ok)) == 0

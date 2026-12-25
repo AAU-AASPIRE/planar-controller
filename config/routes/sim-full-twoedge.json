@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full: Inspection moved to the top edge (the top right corner's flyway, facing up like Stoppering and Capping), so the stations face two ways only (Filling and Stoppering2 left, the top stations up): a vial turns twice, not three times. The right edge holds only the Outfeed's queue.",
+  "comment": "A variant of sim-full: Inspection moved to the top edge (the top right corner's flyway, facing up like Stoppering and Capping), so the docks face two ways only (Filling and Stoppering2 left, the top docks up): a vial turns twice, not three times. The right edge holds only the Outfeed's queue.",
   "table": {
     "cols": 4,
     "rows": 3,
@@ -68,9 +68,9 @@
       420
     ]
   ],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -103,7 +103,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         90
@@ -116,7 +116,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         90
@@ -129,7 +129,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         0
@@ -142,7 +142,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         0
@@ -155,7 +155,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         660,
         0
@@ -168,7 +168,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null
@@ -189,5 +189,5 @@
       ]
     }
   },
-  "variant": "two edges: the stations face two ways only"
+  "variant": "two edges: the docks face two ways only"
 }

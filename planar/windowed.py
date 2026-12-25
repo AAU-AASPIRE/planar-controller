@@ -2,7 +2,7 @@
 uses it by default where the route layout is free).
 
 The agents decide who goes where and in which order; a port (aaspire-mas ``CoordinatedTablePort``) sends
-each shuttle to one place at a time: a station's dock or queue place, a buffer, home. ``WindowedTable``
+each shuttle to one place at a time: a dock or queue place, a buffer, home. ``WindowedTable``
 takes those goals where the controller's coordinator (LaCAM with PIBT) would, with the same calls
 (``connect``, ``submit``, ``pin``, ``check_xbot``, ``tick``), and finds the paths as ``planar.planned``
 does, prioritized and in space and time (SIPP on the route graph), with one difference:
@@ -20,9 +20,9 @@ does, prioritized and in space and time (SIPP on the route graph), with one diff
   delays the ones behind it but never makes a collision. An obstacle stop is recovered there.
 
 It needs a route layout in free mode (``"free": true``): every slot a place, so that any goal a port
-sends is one. Shuttles with no goal (parked, waiting, held at a station: ``pin``) stand where they are; the others are
+sends is one. Shuttles with no goal (parked, waiting, held at a dock: ``pin``) stand where they are; the others are
 routed around them. Order: the port's priority (``priority``: a function of the shuttle, lower first),
-the shuttles in a station's queue front first. A goal not reached because no route was found for
+the shuttles in a dock's queue front first. A goal not reached because no route was found for
 ``blocked_s`` is given back failed (``ErrorID.BLOCKED``): the port decides again.
 """
 
@@ -141,7 +141,7 @@ class WindowedTable:
     def submit(self, xid, target, finished, heading=None):
         """To ``target`` (a pose on a place of the route graph); ``finished(ok, error, None)`` when there.
         ``heading`` (deg): turned so when there, where the place itself does not say (turned on the way,
-        where it is cheapest: as the next station will want it, say)."""
+        where it is cheapest: as the next dock will want it, say)."""
         place = self.graph.place_at(target.x, target.y)
         if place is None:
             return ErrorID.OUT_OF_RANGE
@@ -189,7 +189,7 @@ class WindowedTable:
         return not self.height.going and not any(t.running for t in self.executor.tracks.values())
 
     def lay_out(self, graph):
-        """Another route graph of the same table (a station moved), while it stands: ``halt`` first, then once it is
+        """Another route graph of the same table (a dock moved), while it stands: ``halt`` first, then once it is
         ``still`` and every shuttle stands on a place of the new graph. ValueError if one of these does not hold."""
         if self.goals or not self.still:
             raise ValueError("the shuttles are moving")
@@ -306,7 +306,7 @@ class WindowedTable:
                 res.add(xid, g.places[place].cells, t0, INF, static=True)
                 arriving.add(xid)
                 continue
-            requests.append(Request(xid, self.priority(xid), place, rz, [], end=g.places[goal[0]].station, t0=t0,
+            requests.append(Request(xid, self.priority(xid), place, rz, [], end=g.places[goal[0]].dock, t0=t0,
                                     first=firsts, goal_rz=goal[3]))
         # the route each had to the same goal: kept where it is about as quick (``stable_s``)
         self._prefer = {}

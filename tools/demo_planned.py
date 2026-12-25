@@ -5,18 +5,18 @@
     python tools/demo_planned.py --driver pmc --table sim # Planar Motor's simulator (tools/pmc-sim.ps1 start)
     python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live
 
-Each shuttle carries one unit: Infeed, Filling, a stoppering station (alternately Stoppering and Stoppering2,
-as the product agents would choose; the slowest step, so the line has two), Capping, Inspection, Outfeed, back to the Infeed's queue. --tour: every station instead,
+Each shuttle carries one unit: Infeed, Filling, a stoppering dock (alternately Stoppering and Stoppering2,
+as the product agents would choose; the slowest step, so the line has two), Capping, Inspection, Outfeed, back to the Infeed's queue. --tour: every dock instead,
 clockwise round the table from the Infeed. --rounds: that many units per shuttle, one after the other (a
-new plan submitted each time a shuttle is back in the Infeed's queue). The stations send go after their
-step's time (a stoppering station: its booked time times --slow, give or take 10 %). --live: a window shows the run as
-it goes (the lanes in green, each shuttle with the route it still has to go in its colour, the stations'
+new plan submitted each time a shuttle is back in the Infeed's queue). The docks send go after their
+step's time (a stoppering dock: its booked time times --slow, give or take 10 %). --live: a window shows the run as
+it goes (the lanes in green, each shuttle with the route it still has to go in its colour, the docks'
 timeline, and the run's log), and --gif saves it. Writes into --out run-log.txt (each unit's plan and the
 times the table gave it, every re-plan: why, and whose times it moved) and:
 
     route-graph.png   the table's directed route graph: lanes, docks, queues, turn spots
     space-time.png    the routes in (x, y, t): made alone (where they would collide) and made together
-    timeline.png      each unit's stations, planned and as executed, and the re-plans
+    timeline.png      each unit's docks, planned and as executed, and the re-plans
     trajectories.png  where each shuttle went, as executed
 """
 
@@ -53,7 +53,7 @@ TABLES = {name: _table(name) for name in ("lab", "sim", "sim-full")}
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK2, GRID, FLYWAY = "#191919", "#666666", "#d9d9d9", "#f2f2f2"
 LANE = "#008a17"           # the lanes in the live view
-STOPPERS = ["Stoppering", "Stoppering2"]      # the slowest step, so two stations (since 11 Dec)
+STOPPERS = ["Stoppering", "Stoppering2"]      # the slowest step, so two docks (since 11 Dec)
 SHORT = {"Infeed": "In", "Filling": "Fill", "Stoppering": "Stop", "Stoppering2": "Stop2", "Capping": "Cap", "Inspection": "Insp",
          "Outfeed": "Out"}
 
@@ -67,11 +67,11 @@ def vial(k, stop_s, holds=True):
 
 
 def clockwise(g):
-    """The stations clockwise round the table's centre, from the Infeed."""
+    """The docks clockwise round the table's centre, from the Infeed."""
     cx, cy = g.layout.width / 2, g.layout.height / 2
-    angle = {n: math.atan2(g.places[s.dock].y - cy, g.places[s.dock].x - cx) for n, s in g.stations.items()}
+    angle = {n: math.atan2(g.places[s.place].y - cy, g.places[s.place].x - cx) for n, s in g.docks.items()}
     first = angle["Infeed"]
-    return sorted(g.stations, key=lambda n: (first - angle[n]) % (2 * math.pi))
+    return sorted(g.docks, key=lambda n: (first - angle[n]) % (2 * math.pi))
 
 
 def tour(g, stop_s):
@@ -128,8 +128,8 @@ def draw_graph(ax, g, faint=False):
                                          lw=(3.2 if faint else 1.6) if lane else 0.9,
                                          alpha=(0.55 if lane else 0.3) if faint else 1.0,
                                          ls="-" if not spot else (0, (2, 2)), shrinkA=6, shrinkB=6, zorder=2))
-    for name, st in g.stations.items():
-        x, y = xy(g, st.dock)
+    for name, st in g.docks.items():
+        x, y = xy(g, st.place)
         ax.add_patch(Rectangle((x - 50, y - 50), 100, 100, facecolor="white", edgecolor=INK, lw=1.4, zorder=3))
         if st.rz is not None:                 # an arrow: the side of the shuttle that faces the module
             a = math.radians(st.rz + 90)
@@ -208,10 +208,10 @@ def main():
     p.add_argument("--driver", choices=("sim", "pmc"), default="sim")
     p.add_argument("--pmc-ip", default="127.0.0.1")
     p.add_argument("--shuttles", type=int, default=5)
-    p.add_argument("--stop", type=float, default=16.0, help="the stoppering stations' booked time, s")
-    p.add_argument("--slow", type=float, default=1.0, help="the stoppering stations' actual time over the booked")
-    p.add_argument("--reroute", type=int, metavar="XID", help="reject this unit at its stoppering station: on to the Outfeed")
-    p.add_argument("--tour", action="store_true", help="every station, clockwise from the Infeed")
+    p.add_argument("--stop", type=float, default=16.0, help="the stoppering docks' booked time, s")
+    p.add_argument("--slow", type=float, default=1.0, help="the stoppering docks' actual time over the booked")
+    p.add_argument("--reroute", type=int, metavar="XID", help="reject this unit at its stoppering dock: on to the Outfeed")
+    p.add_argument("--tour", action="store_true", help="every dock, clockwise from the Infeed")
     p.add_argument("--rounds", type=int, default=1, help="units per shuttle, one after the other")
     p.add_argument("--live", action="store_true", help="show the run in a window as it goes")
     p.add_argument("--gif", action="store_true", help="with --live: save the window as live.gif")
@@ -221,8 +221,8 @@ def main():
     layout, spec = TABLES[args.table]
     g = RouteGraph(layout, json.loads(spec.read_text(encoding="utf-8")))
     args.recipe = (lambda k: tour(g, args.stop)) if args.tour else (lambda k: vial(k, args.stop))
-    infeed = g.stations["Infeed"]
-    starts = [xy(g, n) for n in (infeed.dock,) + infeed.queue][:args.shuttles]
+    infeed = g.docks["Infeed"]
+    starts = [xy(g, n) for n in (infeed.place,) + infeed.queue][:args.shuttles]
     args.out.mkdir(parents=True, exist_ok=True)
 
     # the plans, routed alone and together
@@ -259,17 +259,17 @@ def execute(args, g, driver, pmc, starts):
         found = bring_to(driver, starts)
         xids = {xid: k + 1 for xid, k in found.items()}           # PMC xbot id -> shuttle number
     table = PlannedTable(g, driver)
-    table.outlines = {xid: [] for xid in xids}                     # (station, start, end) as each order was first routed
+    table.outlines = {xid: [] for xid in xids}                     # (dock, start, end) as each order was first routed
 
     def outline(xid, order):
-        table.outlines[xid] += [(v.station, b, c) for v, a, b, c in table.timelines[xid].visits() if v in order.visits]
+        table.outlines[xid] += [(v.dock, b, c) for v, a, b, c in table.timelines[xid].visits() if v in order.visits]
 
     priority = itertools.count()
     for xid, k in sorted(xids.items(), key=lambda i: i[1]):
         table.orders[xid] = Order(xid, next(priority), args.recipe(k - 1), "Infeed")
     log = table.log = RunLog(xids)
     for xid, k in sorted(xids.items(), key=lambda i: i[1]):
-        log.note(0.0, f"{log.name(xid)}: unit 1's plan in: " + " > ".join(SHORT[v.station] for v in table.orders[xid].visits)
+        log.note(0.0, f"{log.name(xid)}: unit 1's plan in: " + " > ".join(SHORT[v.dock] for v in table.orders[xid].visits)
                  + f" (priority {table.orders[xid].priority})")
     table.replan(0.0)
     log.follow(table, 0.0)
@@ -304,7 +304,7 @@ def execute(args, g, driver, pmc, starts):
                 rounds[xid] += 1
                 order = Order(xid, next(priority), args.recipe(xids[xid] - 1), "Infeed")
                 log.note(now, f"{log.name(xid)}: unit {rounds[xid]}'s plan in: "
-                         + " > ".join(SHORT[v.station] for v in order.visits) + f" (priority {order.priority})")
+                         + " > ".join(SHORT[v.dock] for v in order.visits) + f" (priority {order.priority})")
                 table.submit(xid, order.priority, order.visits, "Infeed", now)
                 outline(xid, table.orders[xid])
                 replans.append(now)
@@ -312,9 +312,9 @@ def execute(args, g, driver, pmc, starts):
                 continue
             if s is None or s.kind != "dwell" or track.dwell_since is None or not s.visit.hold or track.go:
                 continue
-            slow = args.slow if s.visit.station in STOPPERS else 1.0
+            slow = args.slow if s.visit.dock in STOPPERS else 1.0
             took_s = need.setdefault(s.visit.id, s.visit.duration * slow * rng.uniform(0.9, 1.1))
-            if args.reroute == xids.get(xid) and s.visit.station in STOPPERS and not rerouted and now - track.dwell_since > 2:
+            if args.reroute == xids.get(xid) and s.visit.dock in STOPPERS and not rerouted and now - track.dwell_since > 2:
                 rerouted = True
                 print(f"{now:6.1f} s  unit {args.reroute}: its stoppering failed, rejected: on to the Outfeed", flush=True)
                 table.reroute(xid, [Visit("Outfeed", 2.0, hold=False)], now)
@@ -349,7 +349,7 @@ class RunLog:
         self.xids = xids
         self.lines = []
         self.seen = 0
-        self.times = {}            # visit id: (xid, station, planned start, planned end)
+        self.times = {}            # visit id: (xid, dock, planned start, planned end)
 
     def note(self, t, text):
         self.lines.append(f"{t:6.1f} s  {text}")
@@ -364,13 +364,13 @@ class RunLog:
                 self._planned(table, t, d)
             elif w == "late":
                 late = [int(v) for v in d.split(",")]
-                where = ", ".join(f"{self.name(v)} at {table.executor.current(v).visit.station}" for v in late
+                where = ", ".join(f"{self.name(v)} at {table.executor.current(v).visit.dock}" for v in late
                                   if table.executor.current(v) is not None and table.executor.current(v).visit)
                 self.note(t, f"LATE: {where} (behind its plan there: docked late or its step overran): every route made again")
             elif w == "go":
                 s = table.executor.current(x)
-                station = s.visit.station if s is not None and s.visit is not None else "its station"
-                self.note(t, f"{station}: step done, go for {self.name(x)}")
+                dock = s.visit.dock if s is not None and s.visit is not None else "its dock"
+                self.note(t, f"{dock}: step done, go for {self.name(x)}")
             elif w == "arrived":
                 self.note(t, f"{self.name(x)} docked at {d}")
             elif w == "abandoned":
@@ -380,13 +380,13 @@ class RunLog:
         self.seen = len(table.events)
 
     def _planned(self, table, t, detail):
-        now = {v.id: (xid, v.station, b, c) for xid, tl in table.timelines.items() for v, a, b, c in tl.visits()}
+        now = {v.id: (xid, v.dock, b, c) for xid, tl in table.timelines.items() for v, a, b, c in tl.visits()}
         new = {}
-        for vid, (xid, station, b, c) in now.items():
+        for vid, (xid, dock, b, c) in now.items():
             if vid not in self.times:
-                new.setdefault(xid, []).append((b, station))
-        moved = sorted(((c - self.times[vid][3], xid, station, self.times[vid][3], c)
-                        for vid, (xid, station, b, c) in now.items() if vid in self.times
+                new.setdefault(xid, []).append((b, dock))
+        moved = sorted(((c - self.times[vid][3], xid, dock, self.times[vid][3], c)
+                        for vid, (xid, dock, b, c) in now.items() if vid in self.times
                         and abs(c - self.times[vid][3]) >= 0.5), key=lambda m: -abs(m[0]))
         self.note(t, f"PLAN {table.replans}: {detail}")
         for xid, visits in sorted(new.items(), key=lambda i: self.xids.get(i[0], 0)):
@@ -395,9 +395,9 @@ class RunLog:
         for m in sorted(moved, key=lambda m: m[3]):           # each shuttle's first step that moved
             per.setdefault(m[1], []).append(m)
         for xid, ms in sorted(per.items(), key=lambda i: self.xids.get(i[0], 0)):
-            dt, _, station, before, after = ms[0]
+            dt, _, dock, before, after = ms[0]
             more = f", and {len(ms) - 1} later step{'s' if len(ms) > 2 else ''}" if len(ms) > 1 else ""
-            self.note(t, f"   {self.name(xid)}: done at {station} {before:.1f} -> {after:.1f} s ({dt:+.1f}){more}")
+            self.note(t, f"   {self.name(xid)}: done at {dock} {before:.1f} -> {after:.1f} s ({dt:+.1f}){more}")
         if not new and not moved:
             self.note(t, "   no one's times moved")
         self.times = now
@@ -405,7 +405,7 @@ class RunLog:
 
 class LiveView:
     """The run in a window as it goes: on the table, each shuttle (turned as it is), the route it still has
-    to go (dashed) and where it has been; beside it, the stations' timeline: as executed (filled) and as
+    to go (dashed) and where it has been; beside it, the docks' timeline: as executed (filled) and as
     the current plan has it (outline), and now."""
 
     def __init__(self, g, xids, args):
@@ -438,7 +438,7 @@ class LiveView:
             self.sticker[xid] = Circle((0, 0), g.layout.xbot_size * 1000 * 0.22, facecolor=c, edgecolor="none",
                                        zorder=8.5)
             self.ax.add_patch(self.sticker[xid])
-            # Which way it is turned: as the stations' arrows, the side that faces a module when docked there.
+            # Which way it is turned: as the docks' arrows, the side that faces a module when docked there.
             self.arrow[xid] = Polygon([[0, 0]] * 3, closed=True, facecolor="black", edgecolor="none", zorder=8.6)
             self.ax.add_patch(self.arrow[xid])
             self.label[xid] =self.ax.text(0, 0, str(k), ha="center", va="center", color="white", fontsize=10,
@@ -520,7 +520,7 @@ class LiveView:
                 for s in tl.steps[track.k:]:
                     if s.kind == "dwell":
                         ax.add_patch(Rectangle((s.t0, k - 0.36), s.t1 - s.t0, 0.3, facecolor="none", edgecolor=INK2, lw=0.9))
-                        ax.text((s.t0 + s.t1) / 2, k - 0.21, SHORT[s.visit.station], ha="center", va="center", fontsize=6.5,
+                        ax.text((s.t0 + s.t1) / 2, k - 0.21, SHORT[s.visit.dock], ha="center", va="center", fontsize=6.5,
                                 color=INK2)
                         horizon = max(horizon, s.t1 + 2)
             arrived = {}
@@ -547,7 +547,7 @@ class LiveView:
         for side in ("top", "right", "left"):
             ax.spines[side].set_visible(False)
         ax.spines["bottom"].set_color(GRID)
-        ax.set_title("At the stations: done (filled), planned (outline); lines: re-plans", fontsize=9, color=INK, loc="left")
+        ax.set_title("At the docks: done (filled), planned (outline); lines: re-plans", fontsize=9, color=INK, loc="left")
 
     def finish(self, out, hold_s=900, outcome=None):
         """The run over: says so in the window (``outcome``: how it ended), saves it, and keeps it open until
@@ -594,7 +594,7 @@ def figures(args, g, layout, table, xids, now, track_xy, replans, alone, togethe
     events = table.events
     for xid in xids:
         row = shuttle(xid)
-        for station, b, c in table.outlines[xid]:
+        for dock, b, c in table.outlines[xid]:
             ax.add_patch(Rectangle((b, row - 0.42), c - b, 0.3, facecolor="none", edgecolor=INK2, lw=0.9))
         arrived = {}
         for t, x, w, d in events:
@@ -622,7 +622,7 @@ def figures(args, g, layout, table, xids, now, track_xy, replans, alone, togethe
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     ax.spines["bottom"].set_color(GRID)
-    ax.set_title("At the stations: as executed (filled; hatched: failed), as each unit's plan was first routed (outline); grey lines: re-plans",
+    ax.set_title("At the docks: as executed (filled; hatched: failed), as each unit's plan was first routed (outline); grey lines: re-plans",
                  fontsize=9, color=INK, loc="left")
     fig.savefig(args.out / "timeline.png", dpi=180, bbox_inches="tight")
     plt.close(fig)

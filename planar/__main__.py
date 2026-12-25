@@ -110,7 +110,7 @@ def parse_args():
                    help="answer a skill's Start when its run has ended, not at once")
     p.add_argument("--displace-held", action="store_true", default=_flag("DISPLACE_HELD"))
     p.add_argument("--blocked-timeout", type=_number, metavar="S", default=_env("BLOCKED_TIMEOUT_S"))
-    p.add_argument("--loading-station", type=_point_mm, metavar="X,Y", default=_env("LOADING_STATION"))
+    p.add_argument("--loading-dock", type=_point_mm, metavar="X,Y", default=_env("LOADING_DOCK"))
     p.add_argument("--idle-rz", type=_quarter_deg, metavar="DEG", default=_env("IDLE_RZ"))
     p.add_argument("--mode", type=_mode, metavar="free|line|auto", default=_env("MODE", "free"),
                    help="line: only on the layout's lanes; free: anywhere; auto: line if the layout has lanes, else free")
@@ -212,7 +212,7 @@ async def main():
     shuttles = args.shuttles or await detect(driver)
     ctl = PlanarController(driver, shuttles, planner=args.planner, displace_held=args.displace_held, cascade=args.cascade,
                            speed=args.speed, accel=args.accel,
-                           patience_s=args.blocked_timeout or None, loading_station=args.loading_station,
+                           patience_s=args.blocked_timeout or None, loading_dock=args.loading_dock,
                            idle_rz=args.idle_rz, line_spec=line_spec,
                            line_source=(lambda: lines.for_mode(lines.load(args.line_layout), args.mode)) if line_spec else None,
                            zones=zone_specs)

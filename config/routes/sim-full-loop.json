@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full: one loop, clockwise, as the hand-made golden batch (aaspire-mas choreography). The ring round the middle strictly one way (nothing against it); turns only on flyway centres in flyways with no station's dock: (360, 360) in the middle, (600, 120) on the way back along the bottom, (840, 600) before the Inspection (its queue's flyway); not where four flyways meet (the PMC turns only on a flyway's centre). Buffers in the one middle flyway with no turn spot. Meant with the planner's keep_clear and keep_s.",
+  "comment": "A variant of sim-full: one loop, clockwise, as the hand-made golden batch (aaspire-mas choreography). The ring round the middle strictly one way (nothing against it); turns only on flyway centres in flyways with no dock: (360, 360) in the middle, (600, 120) on the way back along the bottom, (840, 600) before the Inspection (its queue's flyway); not where four flyways meet (the PMC turns only on a flyway's centre). Buffers in the one middle flyway with no turn spot. Meant with the planner's keep_clear and keep_s.",
   "variant": "one strict loop, turns in flyways with no dock",
   "table": {
     "cols": 4,
@@ -68,9 +68,9 @@
       420
     ]
   ],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -103,7 +103,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         90
@@ -116,7 +116,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         90
@@ -129,7 +129,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         0
@@ -142,7 +142,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         0
@@ -155,7 +155,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         420,
         -90
@@ -172,7 +172,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null

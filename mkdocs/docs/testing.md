@@ -17,7 +17,7 @@ The tests marked `slow` run the production line in real time, and the densest tr
 | File | What it tests |
 | --- | --- |
 | `tests/test_mapf.py` | The planner alone: passing in a passage with a pocket, keeping out, no way found without hanging, random instances, straight paths before staircases, followers, the time estimate with each xbot's speed, the fastest of the seeds. |
-| `tests/test_coordinator.py` | The coordinator on the simulated driver: passages, pushing, turns, stations between slots, xbots that touch, claims, request order, the trail rule, the loading queue, the idle orientation, random traffic. |
+| `tests/test_coordinator.py` | The coordinator on the simulated driver: passages, pushing, turns, docks between slots, xbots that touch, claims, request order, the trail rule, the loading queue, the idle orientation, random traffic. |
 | `tests/test_modules.py` | The modules as an orchestrator uses them: the gate, Stop and Abort, the table's commands reaching its shuttles, who may command, pinning, the Reset lining up and turning the shuttles. |
 | `tests/test_features.py` | Hold and Unhold, speed, payload, accidents, mastership, zones and the flyways' status. |
 | `tests/test_lines.py` | Line mode: layouts read from files, JSON strings, an AAS and a URL; layouts that are wrong; lanes, spurs, turn spots, the idle area; reading the layout again at a Reset; traffic on a loop. |
@@ -55,7 +55,7 @@ def test_a_shuttle_gets_past_a_free_one_in_its_way():
 
 `c(i, j)` is slot (i, j)'s centre in mm, as the skill takes it. `Cell(..., layout=SIM)` is
 Planar Motor's simulator's table, 4 × 3 flyways with (2, 1) missing. Options such as
-`loading_station=...` or `zones=[...]` go on to the controller. `cell.sim` is the `SimDriver`:
+`loading_dock=...` or `zones=[...]` go on to the controller. `cell.sim` is the `SimDriver`:
 its `collisions`, `commands` and `turns` record what happened.
 
 ### The contention stress test
@@ -64,7 +64,7 @@ its `collisions`, `commands` and `turns` record what happened.
 python tests/stress_contention.py 40      # 40 seeds, 12 runs each
 ```
 
-Many xbots ask for the same place. Each that gets there stays a while, pinned as a station would
+Many xbots ask for the same place. Each that gets there stays a while, pinned as a module would
 hold it, then leaves for a parking spot of its own. The places are of every kind: slot centres,
 between slots, slot corners, flyway centres, turned and crooked. It checks that every request
 succeeds and that arrivals follow request order, with no collisions and no hangs. It prints a
@@ -74,7 +74,7 @@ line per bad run and a summary.
 
 `tests/line_scenario.py` is a production line driven over OPC UA only (see
 [Examples](examples.md#the-test-scenario)). Product agents, each with its own client and
-session, take shuttles through five stations, and watch every shuttle as they go. In line
+session, take shuttles through five docks, and watch every shuttle as they go. In line
 mode they also check the lanes' directions. `tests/test_line.py` runs it on the simulated
 table. Against a running controller:
 
@@ -88,8 +88,8 @@ python tests/line_scenario.py --endpoint opc.tcp://127.0.0.1:4840/ --agents 3 --
 | `--agents N`, `--products N` | product agents, and products per agent (3, 3) |
 | `--fail P` | the chance that a process step fails, and the product is discarded (0.2) |
 | `--seed N` | for the agents' random choices (1) |
-| `--stations FILE` | stations from a JSON file, `{"<station>": [x, y, rz]}` |
-| `--layout DIR` | a folder of `config/layouts/`: its `stations.json`; start the controller with its `controller.env` |
+| `--docks FILE` | docks from a JSON file, `{"<dock>": [x, y, rz]}` |
+| `--layout DIR` | a folder of `config/layouts/`: its `docks.json`; start the controller with its `controller.env` |
 | `--hold-every S` | hold the table every S seconds for 2 s: nothing may move while it is held |
 
 It prints each product and a summary, and exits 1 on any problem.
@@ -115,7 +115,7 @@ the simulation from the window then.
 
 `tools/sim_check.py` runs each layout of `config/layouts/` against the simulator. For each it
 starts a controller with the layout's settings on a free port, runs the scenario's agents with
-the layout's stations, and prints PASS or FAIL. Run it with the Python the controller runs with
+the layout's docks, and prints PASS or FAIL. Run it with the Python the controller runs with
 (pmclib from `dependencies/`):
 
 ```bash

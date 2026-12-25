@@ -130,7 +130,7 @@ def test_a_shuttle_s_land_and_levitate_skills_set_it_down_and_lift_it_to_a_heigh
 
 
 def test_a_shuttle_lands_between_slots_and_stays_there_held_or_not_until_it_is_lifted():
-    """A station's place need not be a slot's centre: neither the landing (a held shuttle's running skill) nor a landed
+    """A dock's place need not be a slot's centre: neither the landing (a held shuttle's running skill) nor a landed
     shuttle nobody holds is stepped back onto the lattice."""
     from harness import Cell, c
     from planar.statemachines import SkillState

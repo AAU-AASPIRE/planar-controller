@@ -220,8 +220,8 @@ class OpcUaServer:
         # MotorTemperature (deg C), read every few seconds, NaN until they are; added at the first Reset.
         self._flyways = await pmc.add_object(self.idx, "Flyways")
 
-        # The free shuttles waiting at the loading station, the one on it first, apart by spaces:
-        # the one to occupy for the next product. Empty without a loading station.
+        # The free shuttles waiting at the loading dock, the one on it first, apart by spaces:
+        # the one to occupy for the next product. Empty without a loading dock.
         def queue():
             """Format queued xbot IDs as shuttle module names."""
             names = {xid: s.name for xid, s in self.ctl.shuttles.items()}

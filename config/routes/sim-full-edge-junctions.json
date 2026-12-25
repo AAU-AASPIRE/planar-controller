@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full-edge: a shuttle turns only where four flyways meet, near the stations, never on a station's flyway.",
+  "comment": "A variant of sim-full-edge: a shuttle turns only where four flyways meet, near the docks, never on a dock's flyway.",
   "variant": "edge queues, inner ring, turns where four flyways meet",
   "table": {
     "cols": 4,
@@ -9,9 +9,9 @@
   "free": true,
   "turnSpots": "junctions",
   "buffers": [],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -44,7 +44,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         90
@@ -61,7 +61,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         90
@@ -74,7 +74,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         0
@@ -91,7 +91,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         0
@@ -108,7 +108,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         420,
         -90
@@ -129,7 +129,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null

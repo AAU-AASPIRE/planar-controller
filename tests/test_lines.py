@@ -91,7 +91,7 @@ class Harness:
     ("{lanes: []}", "not JSON"),
     ({"lanes": {}}, "a list of lanes"),
     ({"turnSpots": [[120, 120]]}, "only with lanes"),
-    ({"lanes": [{"points": [[60, 60], [180, 60]]}], "stations": []}, "unknown stations"),
+    ({"lanes": [{"points": [[60, 60], [180, 60]]}], "docks": []}, "unknown docks"),
     ({"lanes": [{"points": [[60, 60]]}]}, "at least 2"),
     ({"lanes": [{"points": [[60, 60], ["180", 60]]}]}, r"not an \[x, y\] point"),
     ({"lanes": [{"points": [[60, 60], [180, 60]], "oneWay": "yes"}]}, "oneWay is true or false"),
@@ -149,7 +149,7 @@ def test_a_layout_is_read_from_an_aas_planar_routing_collection():
 
 
 @pytest.mark.parametrize("value, message", [
-    ({"Lanes": [], "Stations": []}, "PlanarRouting: unknown Stations"),
+    ({"Lanes": [], "Docks": []}, "PlanarRouting: unknown Docks"),
     ({"Lanes": "loop"}, "a list of lanes"),
     ({"Lanes": [{"Points": [{"X": "60", "Y": "60"}, {"X": "a", "Y": "60"}]}]}, "'a' is not a number"),
     ({"Lanes": [{"Points": [{"X": "60", "Y": "60"}, [180, 60]]}]}, "not a point with X and Y"),
@@ -206,7 +206,7 @@ def test_a_one_way_lane_is_driven_round_even_to_the_slot_behind():
     assert not h.sim.collisions
 
 
-def test_a_station_off_the_lanes_is_reached_from_the_nearest_lane_slot_and_turned_on_the_turn_spot():
+def test_a_dock_off_the_lanes_is_reached_from_the_nearest_lane_slot_and_turned_on_the_turn_spot():
     """Verify off-lane docking uses a nearby spur and the configured rotation spot."""
     h = Harness({1: (1, 1)})
     assert h.go(1, (7, 0), rz_deg=90)
@@ -259,7 +259,7 @@ def test_xbots_wait_for_the_turn_spot_nearest_to_them_rather_than_drive_on_to_an
 
 
 # Clockwise round the ring one slot in from the edge, a turn spot on every edge flyway's centre,
-# a station on each side, beside the ring (the xbot faces the module there: outwards).
+# a dock on each side, beside the ring (the xbot faces the module there: outwards).
 CLOCKWISE = json.loads((Path(__file__).parent.parent / "config" / "layouts" / "clockwise-outwards" / "layout.json")
                        .read_text(encoding="utf-8"))
 
@@ -295,14 +295,14 @@ def test_free_xbots_queue_in_the_idle_area_and_are_pushed_only_along_the_lanes()
 def test_several_xbots_keep_to_the_lanes():
     """Verify multiple xbots remain on permitted lanes."""
     h = Harness({1: (0, 1), 2: (0, 2), 3: (4, 1), 4: (6, 4)})
-    stations = [(7, 0), (4, 5), (2, 0), (7, 5)]
+    docks = [(7, 0), (4, 5), (2, 0), (7, 5)]
     done = []
     with h.lock:
-        for xid, cell in zip((1, 2, 3, 4), stations):
+        for xid, cell in zip((1, 2, 3, 4), docks):
             h.coord.submit(xid, Pose(*c(*cell)), lambda ok, e, r: done.append(ok))
     assert h.run(120, lambda: len(done) == 4) and all(done)
     allowed = h.lines.lane_cells | h.lines.idle_region | {(0, 1), (0, 2), (4, 1), (6, 4)}
-    for cell in stations:
+    for cell in docks:
         allowed |= h.lines.spur(cell)
     assert h.covered <= allowed
     assert not h.sim.collisions
@@ -383,7 +383,7 @@ def _traffic(n, seed, moves=6, limit_s=400):
     """Run seeded lane traffic; return elapsed time, completion status, collisions and off-lane moves."""
     rnd = random.Random(seed)
     ln = lines()
-    stations = [s for s in sorted(TABLE.cells) if s not in ln.idle_region and len(ln.spur(s)) <= 2]
+    docks = [s for s in sorted(TABLE.cells) if s not in ln.idle_region and len(ln.spur(s)) <= 2]
     starts = rnd.sample(sorted(TABLE.cells), n)
     h = Harness({k + 1: s for k, s in enumerate(starts)})
     allowed = set(ln.lane_cells) | ln.idle_region | TABLE.flyway_cells((3, 1))
@@ -394,7 +394,7 @@ def _traffic(n, seed, moves=6, limit_s=400):
 
     def send(x):
         """Choose and submit the next random destination for an xbot."""
-        cell = rnd.choice([s for s in stations if s not in pending.values()])
+        cell = rnd.choice([s for s in docks if s not in pending.values()])
         rz = rnd.choice([0, 0, 90])
 
         def finished(ok, error, results, x=x):

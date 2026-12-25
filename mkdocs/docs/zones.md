@@ -4,7 +4,7 @@ A zone is a rectangle of the table that the PMC knows as a zone. Zones have two 
 
 - **Switch a zone off** to take xbots off the table there, or put new ones on, while the rest of
   the table goes on.
-- **Slow the xbots down** inside a zone, e.g. near a station that handles open vials.
+- **Slow the xbots down** inside a zone, e.g. near a module that handles open vials.
 
 ## Defining zones
 

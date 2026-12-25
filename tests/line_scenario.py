@@ -19,7 +19,7 @@ from planar.lines import Lines, parse  # noqa: E402
 NAMESPACE = "urn:aau:smartproductionlab:planar"
 
 # (X mm, Y mm, Rz deg) on the 4 x 3 flyway table with the hole at flyway (2, 1), clockwise.
-STATIONS = {
+DOCKS = {
     "Infeed": (60.0, 180.0, 0.0),        # left edge, on a slot
     "Filling": (240.0, 660.0, 0.0),      # top edge, between two slots
     "Stoppering": (600.0, 660.0, 90.0),  # top edge, between two slots, turned
@@ -51,7 +51,7 @@ class Product:
     name: str
     shuttle: str = ""
     outcome: str = ""
-    steps: list = field(default_factory=list)  # (station, seconds to get there)
+    steps: list = field(default_factory=list)  # (dock, seconds to get there)
 
 
 @dataclass
@@ -152,14 +152,14 @@ async def shuttles_of(opc):
 
 
 class ProductAgent:
-    """Run products through shared stations while occupying one shuttle per product."""
-    def __init__(self, name, endpoint, shuttles, stations, report, rng, products, process_s, fail_p, places=None):
-        """Configure the agent's endpoint, stations, workload and simulated process failures."""
+    """Run products through shared docks while occupying one shuttle per product."""
+    def __init__(self, name, endpoint, shuttles, docks, report, rng, products, process_s, fail_p, places=None):
+        """Configure the agent's endpoint, docks, workload and simulated process failures."""
         self.name = name
         self.endpoint = endpoint
         self.shuttles = shuttles
-        self.stations = stations
-        self.places = places or STATIONS  # where each station is on the table
+        self.docks = docks
+        self.places = places or DOCKS  # where each dock is on the table
         self.report = report
         self.rng = rng
         self.products = products
@@ -176,41 +176,41 @@ class ProductAgent:
             await opc.client.disconnect()
 
     async def make(self, opc, product):
-        """Occupy a shuttle, execute a product's route and release station and shuttle ownership."""
+        """Occupy a shuttle, execute a product's route and release dock and shuttle ownership."""
         self.report.products.append(product)
         session = str(uuid.uuid4())
-        # The first station before the shuttle, as the executor claims them together: a shuttle held while it
+        # The first dock before the shuttle, as the executor claims them together: a shuttle held while it
         # waits for the Infeed could stand on the Outfeed, which the products ahead wait for.
-        await self.stations[ROUTE[0]].acquire()
+        await self.docks[ROUTE[0]].acquire()
         holding = ROUTE[0]
         try:
             product.shuttle = await self.occupy(opc, session)
         except BaseException:
-            self.stations[holding].release()
+            self.docks[holding].release()
             raise
         try:
             i = 0
             while i < len(ROUTE):
-                station = ROUTE[i]
-                if station != holding:
-                    await self.stations[station].acquire()
-                ok = await self.move(opc, product, session, station, leaving=holding if station != holding else None)
-                holding = station
+                dock = ROUTE[i]
+                if dock != holding:
+                    await self.docks[dock].acquire()
+                ok = await self.move(opc, product, session, dock, leaving=holding if dock != holding else None)
+                holding = dock
                 if not ok:
-                    product.outcome = f"move to {station} failed"
+                    product.outcome = f"move to {dock} failed"
                     return
-                await self.process(opc, product, station)
-                if station == "Outfeed":
+                await self.process(opc, product, dock)
+                if dock == "Outfeed":
                     product.outcome = product.outcome or "finished"
                     return
-                if station in PROCESS_STEPS and self.rng.random() < self.fail_p:
-                    product.outcome = f"discarded after {station}"
+                if dock in PROCESS_STEPS and self.rng.random() < self.fail_p:
+                    product.outcome = f"discarded after {dock}"
                     i = ROUTE.index("Outfeed")
                 else:
                     i += 1
         finally:
             if holding:
-                self.stations[holding].release()
+                self.docks[holding].release()
             answer = await opc.call((product.shuttle, "Occupation"), "Release", _s(session))
             if answer != (True, 0):
                 self.report.problem(f"{product.name}: Release {product.shuttle} answered {answer}")
@@ -218,7 +218,7 @@ class ProductAgent:
                   f"({' -> '.join(f'{s} {t:.1f}s' for s, t in product.steps)})", flush=True)
 
     async def occupy(self, opc, session):
-        """The first free shuttle in the loading queue (the one on the station), else any free one."""
+        """The first free shuttle in the loading queue (the one on the dock), else any free one."""
         while True:
             queue = (await opc.read("PlanarTable", "Equipment", "LoadingQueue")).split()
             rest = self.rng.sample([s for s in self.shuttles if s not in queue], len(self.shuttles) - len(queue))
@@ -232,9 +232,9 @@ class ProductAgent:
                     self.report.problem(f"Occupy {shuttle} answered {answer}")
             await asyncio.sleep(0.2)
 
-    async def move(self, opc, product, session, station, leaving):
-        """Start a station move, handle Hold refusals and record its completion or failure."""
-        x, y, rz = self.places[station]
+    async def move(self, opc, product, session, dock, leaving):
+        """Start a dock move, handle Hold refusals and record its completion or failure."""
+        x, y, rz = self.places[dock]
         skill = (product.shuttle, "Skills", "MoveToPosition")
         t0 = time.monotonic()
         while True:
@@ -244,33 +244,33 @@ class ProductAgent:
             self.report.hold_refusals += 1  # held: it starts once unheld
             await asyncio.sleep(0.2)
         if leaving:
-            self.stations[leaving].release()  # the product is on its way out of it
+            self.docks[leaving].release()  # the product is on its way out of it
         if answer != (True, 0):
-            self.report.problem(f"{product.name}: Start to {station} answered {answer}")
+            self.report.problem(f"{product.name}: Start to {dock} answered {answer}")
             return False
         if await opc.read(*skill, "State") not in (1, SUCCEEDED):
             self.report.problem(f"{product.name}: State after Start is not Running")
         if not await _wait_value(opc, (*skill, "State"), (SUCCEEDED, FAILED), 180):
-            self.report.problem(f"{product.name}: move to {station} did not end in 180 s")
+            self.report.problem(f"{product.name}: move to {dock} did not end in 180 s")
             return False
         if await opc.read(*skill, "State") == FAILED:
             error = await opc.read(*skill, "ErrorID")
-            self.report.problem(f"{product.name}: move to {station} Failed with ErrorID {error}")
+            self.report.problem(f"{product.name}: move to {dock} Failed with ErrorID {error}")
             return False
         rx, ry, rrz = [await opc.read(*skill, "Results", k) for k in ("X", "Y", "Rz")]
         drz = abs((rrz - rz + 180.0) % 360.0 - 180.0)
         if abs(rx - x) > 0.5 or abs(ry - y) > 0.5 or drz > 0.3:
-            self.report.problem(f"{product.name}: at {station} ended at ({rx}, {ry}, {rrz})")
-        product.steps.append((station, time.monotonic() - t0))
+            self.report.problem(f"{product.name}: at {dock} ended at ({rx}, {ry}, {rrz})")
+        product.steps.append((dock, time.monotonic() - t0))
         return True
 
-    async def process(self, opc, product, station):
-        """The station works on the product: the shuttle must not move meanwhile."""
+    async def process(self, opc, product, dock):
+        """The module works on the product: the shuttle must not move meanwhile."""
         before = await opc.pose(product.shuttle)
         await asyncio.sleep(self.rng.uniform(*self.process_s))
         after = await opc.pose(product.shuttle)
         if any(abs(a - b) > 0.1 for a, b in zip(before, after)):
-            self.report.problem(f"{product.name}: {product.shuttle} moved at {station}: {before} -> {after}")
+            self.report.problem(f"{product.name}: {product.shuttle} moved at {dock}: {before} -> {after}")
 
 
 class MotionCheck:
@@ -408,9 +408,9 @@ async def holder(endpoint, shuttles, report, stop, every):
 async def run_line(endpoint, agents=3, products=3, process_s=(0.5, 1.5), fail_p=0.2, seed=1, sample=True,
                    places=None, hold_every=None):
     """Run concurrent product agents with optional sampling and periodic Holds; return the scenario report.
-    Station poses use mm and degrees.
+    Dock poses use mm and degrees.
     """
-    places = dict(places or STATIONS)
+    places = dict(places or DOCKS)
     report = Report()
     opc = await _open(endpoint)
     try:
@@ -419,8 +419,8 @@ async def run_line(endpoint, agents=3, products=3, process_s=(0.5, 1.5), fail_p=
         check = await motion_check(opc, report) if sample else None
     finally:
         await opc.client.disconnect()
-    stations = {name: asyncio.Lock() for name in places}
-    workers = [ProductAgent(f"Agent{k + 1}", endpoint, shuttles, stations, report, random.Random(seed * 100 + k),
+    docks = {name: asyncio.Lock() for name in places}
+    workers = [ProductAgent(f"Agent{k + 1}", endpoint, shuttles, docks, report, random.Random(seed * 100 + k),
                             products, process_s, fail_p, places) for k in range(agents)]
     stop = asyncio.Event()
     watcher = asyncio.create_task(watch(endpoint, shuttles, report, stop, check)) if sample else None
@@ -453,32 +453,32 @@ def summary(report):
             + f"{len(report.problems)} problems")
 
 
-def read_stations(path):
-    """{"<station>": (x mm, y mm, rz deg)}, every station of ROUTE there."""
+def read_docks(path):
+    """{"<dock>": (x mm, y mm, rz deg)}, every dock of ROUTE there."""
     with open(path, encoding="utf-8") as f:
         places = {name: tuple(float(v) for v in pose) for name, pose in json.load(f).items()}
     missing = [name for name in ROUTE if name not in places]
     if missing:
-        raise SystemExit(f"{path}: no {', '.join(missing)} (the stations are {', '.join(ROUTE)})")
+        raise SystemExit(f"{path}: no {', '.join(missing)} (the docks are {', '.join(ROUTE)})")
     return places
 
 
 def main():
-    """Parse scenario options, load station positions and run the OPC UA production-line test."""
+    """Parse scenario options, load dock positions and run the OPC UA production-line test."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--endpoint", default="opc.tcp://127.0.0.1:4840/")
     p.add_argument("--agents", type=int, default=3)
     p.add_argument("--products", type=int, default=3, help="per agent")
     p.add_argument("--fail", type=float, default=0.2, help="chance a process step fails")
     p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--stations", help='a JSON file of {"<station>": [x, y, rz]} instead of STATIONS')
-    p.add_argument("--layout", metavar="DIR", help="a folder of config/layouts/: its stations.json")
+    p.add_argument("--docks", help='a JSON file of {"<dock>": [x, y, rz]} instead of DOCKS')
+    p.add_argument("--layout", metavar="DIR", help="a folder of config/layouts/: its docks.json")
     p.add_argument("--hold-every", type=float, metavar="S", help="hold the table every S seconds, for 2 s")
     args = p.parse_args()
     places = None
-    stations = args.stations or (os.path.join(args.layout, "stations.json") if args.layout else None)
-    if stations:
-        places = read_stations(stations)
+    docks = args.docks or (os.path.join(args.layout, "docks.json") if args.layout else None)
+    if docks:
+        places = read_docks(docks)
     report = asyncio.run(run_line(args.endpoint, args.agents, args.products, fail_p=args.fail, seed=args.seed,
                                   places=places, hold_every=args.hold_every))
     print(summary(report))

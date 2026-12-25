@@ -1,5 +1,5 @@
 {
-  "comment": "A variant of sim-full (a policy to compare): as sim-full-edge, the shuttles queuing along the edge, no waiting places, turns only on the stations' flyways, but no highway at all: a shuttle goes any way between free neighbouring slots.",
+  "comment": "A variant of sim-full (a policy to compare): as sim-full-edge, the shuttles queuing along the edge, no waiting places, turns only on the docks' flyways, but no highway at all: a shuttle goes any way between free neighbouring slots.",
   "variant": "edge queues, no highway",
   "table": {
     "cols": 4,
@@ -38,9 +38,9 @@
     ]
   ],
   "buffers": [],
-  "stations": {
+  "docks": {
     "Infeed": {
-      "dock": [
+      "point": [
         60,
         180,
         null
@@ -73,7 +73,7 @@
       ]
     },
     "Filling": {
-      "dock": [
+      "point": [
         60,
         420,
         90
@@ -90,7 +90,7 @@
       ]
     },
     "Stoppering2": {
-      "dock": [
+      "point": [
         60,
         660,
         90
@@ -103,7 +103,7 @@
       ]
     },
     "Stoppering": {
-      "dock": [
+      "point": [
         420,
         660,
         0
@@ -120,7 +120,7 @@
       ]
     },
     "Capping": {
-      "dock": [
+      "point": [
         660,
         660,
         0
@@ -137,7 +137,7 @@
       ]
     },
     "Inspection": {
-      "dock": [
+      "point": [
         900,
         420,
         -90
@@ -158,7 +158,7 @@
       ]
     },
     "Outfeed": {
-      "dock": [
+      "point": [
         900,
         60,
         null

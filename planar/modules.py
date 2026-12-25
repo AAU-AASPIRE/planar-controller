@@ -157,7 +157,7 @@ class PlanarController:
             if error != ErrorID.NONE:
                 done(False, error)
                 return
-            with self.lock:  # the shuttles are all stopped now: line them up at the loading station
+            with self.lock:  # the shuttles are all stopped now: line them up at the loading dock
                 self.coordinator.gather(self.shuttle_ids, done)
         self.coordinator.run_job(job)
 

@@ -9,7 +9,7 @@ A client (an orchestrator, a product agent) works with it in four steps:
 
 1. Reset and Start the table, once.
 2. Occupy a shuttle with a session of its own.
-3. Run the shuttle's `MoveToPosition` skill to each station, as often as it likes.
+3. Run the shuttle's `MoveToPosition` skill to each dock, as often as it likes.
 4. Release the shuttle.
 
 The controller does the rest. Every xbot on the table moves as part of one plan, so shuttles get
@@ -23,11 +23,11 @@ same place are served in the order they were made.
   to be done soonest. See [The planner](planner.md).
 - **Executes plans by dependencies, not by time**: an xbot enters a slot only once the xbot
   planned there before it has left. A slow or late xbot cannot cause a collision.
-- **Reaches any pose on the table**: stations between slots, on a flyway centre, or turned to
+- **Reaches any pose on the table**: docks between slots, on a flyway centre, or turned to
   any angle on a flyway centre. Xbots turn only where the PMC can turn them.
 - **Free mode or line mode**: anywhere on the table, or only on lanes you lay out, so the way
   between two places is always the same. See [Line mode](line-mode.md).
-- **Keeps the free shuttles in order**: queued at a loading station (the head of the queue
+- **Keeps the free shuttles in order**: queued at a loading dock (the head of the queue
   published, so the next product takes it) and turned to one orientation.
 - **PackML behaviour**: Hold pauses the xbots in mid-move and Unhold carries on, Stop lets them
   finish, Abort stops them at once. The table aborts within a second when the PMC connection is
@@ -80,11 +80,11 @@ The code is in `planar/`; [Architecture](architecture.md) goes through it.
 | occupation | Which session holds a module. Only that session may command the module. |
 | skill | An operation of a module with its own state machine: a shuttle's `MoveToPosition`. |
 | on the lattice | An xbot on a slot centre with its sides along the axes. The planner may move it. |
-| docked | An xbot anywhere else: at a station between slots, on a flyway centre, turned. |
+| docked | An xbot anywhere else: at a dock between slots, on a flyway centre, turned. |
 | spot | Where the PMC can turn an xbot: a flyway centre, or a point where four flyways meet. |
-| claim | The slots an xbot reserves for a turn, or for its last moves onto a station between slots. |
+| claim | The slots an xbot reserves for a turn, or for its last moves onto a dock between slots. |
 | pinned | An xbot the planner may not push: its shuttle is occupied and not moving, for instance. |
-| loading queue | Where the free shuttles wait, the head of it on the loading station. |
+| loading queue | Where the free shuttles wait, the head of it on the loading dock. |
 | lane, turn spot, idle area | The parts of a line layout in [line mode](line-mode.md). |
 | zone | A rectangle of the table that the PMC can switch off, or where it slows the xbots down. |
 

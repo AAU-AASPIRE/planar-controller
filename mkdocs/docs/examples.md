@@ -152,8 +152,8 @@ the controller's business ([The planner](planner.md)).
 
 ## Take the next shuttle from the loading queue
 
-With a loading station (or a line layout's idle area), the free shuttles wait in a queue, and
-`PlanarTable/Equipment/LoadingQueue` names them, the one on the station first. A product agent
+With a loading dock (or a line layout's idle area), the free shuttles wait in a queue, and
+`PlanarTable/Equipment/LoadingQueue` names them, the one on the dock first. A product agent
 occupies the first it can get. Several agents may try at once, and Occupy settles who gets
 which.
 
@@ -185,12 +185,12 @@ When the head of the queue is taken, the queue closes up behind it.
 
 ## A product through the line
 
-A product agent occupies a shuttle, takes it from station to station, and releases it at the
-end. Each station is a pose: X and Y in mm, Rz in degrees. Several agents run at once, here on
+A product agent occupies a shuttle, takes it from dock to dock, and releases it at the
+end. Each dock is a pose: X and Y in mm, Rz in degrees. Several agents run at once, here on
 one connection:
 
 ```python
-STATIONS = {  # where each module takes the shuttle: x mm, y mm, rz deg
+DOCKS = {  # where each module takes the shuttle: x mm, y mm, rz deg
     "Filling": (300, 660, 90),
     "Stoppering": (900, 300, 0),
     "Capping": (540, 60, -90),
@@ -202,9 +202,9 @@ async def make_product(planar, all_shuttles, process):
     session = str(uuid.uuid4())
     shuttle = await occupy_next(planar, session, all_shuttles)
     try:
-        for station, (x, y, rz) in STATIONS.items():
+        for dock, (x, y, rz) in DOCKS.items():
             await move(planar, shuttle, session, x, y, rz)
-            await process(station, shuttle)  # the shuttle stays where it is meanwhile
+            await process(dock, shuttle)  # the shuttle stays where it is meanwhile
     finally:
         await planar.call((shuttle, "Occupation"), "Release", text(session))
     return shuttle
@@ -216,8 +216,8 @@ async def run_line(endpoint, products=3):
         await bring_up(planar)
         names = await shuttles(planar)
 
-        async def process(station, shuttle):
-            print(f"{station} works on the product on {shuttle}")
+        async def process(dock, shuttle):
+            print(f"the module at {dock} works on the product on {shuttle}")
             await asyncio.sleep(1.0)
 
         done = await asyncio.gather(*(make_product(planar, names, process) for _ in range(products)))
@@ -236,15 +236,15 @@ Capping works on the product on PlanarShuttle3
 products made on ['PlanarShuttle3', 'PlanarShuttle2', 'PlanarShuttle1']
 ```
 
-The agents send their shuttles to the same stations without coordinating. The controller serves
+The agents send their shuttles to the same docks without coordinating. The controller serves
 requests for the same place in the order they were made: a later shuttle waits nearby until the
 one before it has left. An occupied shuttle that is not moving stays where it is while the
-station works on it; the planner never pushes it aside. Only reserve a station in your agents
-if the station itself needs it.
+module works on it; the planner never pushes it aside. Only reserve a dock in your agents
+if the module itself needs it.
 
 ## Carry a filled vial gently
 
-A station that fills the vial tells the PMC the payload and keeps the shuttle slow until the
+A module that fills the vial tells the PMC the payload and keeps the shuttle slow until the
 vial leaves it. The occupant sets the payload; whoever may command the shuttle sets its speed.
 
 ```python
@@ -434,13 +434,13 @@ drive it. Each agent has its own client and session. Per product it occupies the
 shuttle in the loading queue and takes it through Infeed, Filling, Stoppering, Capping and
 Outfeed. A step may fail, at random; the product then goes straight to the Outfeed. The agent
 releases the shuttle there. Meanwhile it checks everything it sees: every answer, every move
-ending at its target, and no shuttle moving while a station works on it. It also watches all
+ending at its target, and no shuttle moving while a module works on it. It also watches all
 shuttles: no two overlap, every turn is on a turn spot, and in line mode every step goes the
 lane's way.
 
 ```bash
 python tests/line_scenario.py --endpoint opc.tcp://127.0.0.1:4840/ --agents 3 --products 3 --fail 0.2
-python tests/line_scenario.py --layout config/layouts/clockwise-outwards   # its stations, for line mode
+python tests/line_scenario.py --layout config/layouts/clockwise-outwards   # its docks, for line mode
 python tests/line_scenario.py --hold-every 8      # and hold the table every 8 s for 2 s
 ```
 
