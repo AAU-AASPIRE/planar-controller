@@ -48,6 +48,7 @@ from .lines import LineError
 from .planned import HEADINGS, INF, TURN_SETTLE_S, RouteGraph, Timing, heading, layout_of, load_spec
 
 INFEED = "Infeed"
+DIRECT_MM = 400.0            # docks this near each other have a direct way, where nothing is between them
 REACH_MM = 200.0             # a dock is entered and left from the free slots this near its centre (a slot and a half)
 GAP_MM = 330.0               # the queue may start this far off: a slot left between, the way out of the dock
 SERVICE_MM = 180.0           # the place for service is this near the point given for it
@@ -115,7 +116,10 @@ def lay_out(table: Layout, stations: dict, shuttles: int = 3, comment: str = "",
         graph = RouteGraph(table, spec)
     except LineError as e:                              # the queue for so many closes a station off
         raise LineError(f"no room on the table for {shuttles} shuttles beside the stations ({e})") from None
-    return LaidOut(spec, left_out, assess(graph, shuttles) + unserved)
+    problems = assess(graph, shuttles) + unserved
+    for name, others in _in_line(table, docks).items():  # last: the places are to do without these ways
+        spec["stations"][name]["exit"] += [list(docks[o][:2]) for o in others if o != INFEED or not queue]
+    return LaidOut(spec, left_out, problems)
 
 
 def _choose(table, ways, docks, shuttles) -> tuple[tuple, tuple]:
@@ -248,6 +252,17 @@ def _beside(table, name, docks, reach, across=False) -> list:
                 across or not any(_over(way, box) for n, box in boxes.items() if n != name)):
             found.append((round(distance, 3), [round(cx * 1000, 3), round(cy * 1000, 3)]))
     return [p for _, p in sorted(found)]
+
+
+def _in_line(table, docks) -> dict:
+    """{station: those whose docks a shuttle gets to straight from its own}: near, and over no other dock on the way."""
+    boxes = {n: table.square(d[0] / 1000, d[1] / 1000) for n, d in docks.items()}
+
+    def straight(a, b):
+        way = hull(boxes[a], boxes[b])
+        return (math.dist(docks[a][:2], docks[b][:2]) <= DIRECT_MM and table.footprint_of(way) <= table.cells
+                and not any(_over(way, box) for n, box in boxes.items() if n not in (a, b)))
+    return {a: [b for b in docks if b != a and straight(a, b)] for a in docks}
 
 
 def _over(a, b) -> bool:

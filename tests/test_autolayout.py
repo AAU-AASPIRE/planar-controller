@@ -10,7 +10,7 @@ import pytest
 from planar.autolayout import _Ways, assess, lay_out, main, picture, ready_places, standing
 from planar.layout import Layout
 from planar.lines import LineError
-from planar.planned import Planner, Request, Reservations, RouteGraph, layout_of
+from planar.planned import Planner, Request, Reservations, RouteGraph, Visit, layout_of
 from planar.sim_driver import SimDriver
 from planar.windowed import WindowedTable
 
@@ -199,6 +199,22 @@ def test_a_station_has_a_ready_place_beside_its_dock_where_a_shuttle_shuts_nobod
             assert set(ways.trips(a, ways.taken([*docks, place]))) == set(g.stations) - {a}, (station, a)
     x, y = (round(1000 * v) for v in (g.places[ready["Filling"]].x, g.places[ready["Filling"]].y))
     assert (x, y) == (540, 900)                             # along the edge: straight in once the dock is free
+
+
+def test_two_docks_with_nothing_between_them_have_a_direct_way():
+    line = {**LAB, "Inspection": (600, 360, -90), "Capping": (120, 840, 0)}
+    g = graph(lay_out(TABLE, line, 3))
+    straight = {(a.station, g.places[e.to].station) for a in g.places.values() if a.kind == "dock"
+                for e in g.out[a.name] if g.places[e.to].kind == "dock"}
+    assert ("Inspection", "Outfeed") in straight and ("Outfeed", "Inspection") in straight
+    assert ("Stoppering2", "Outfeed") not in straight                       # over Inspection's dock, and too far
+    start = g.places[g.stations["Inspection"].dock]
+    route = Planner(g).route(Request(0, 0, start.name, -90, [Visit("Outfeed", 0.0, hold=False)]), Reservations())
+    assert [s.to for s in route.steps if s.kind == "move"] == [g.stations["Outfeed"].dock]
+    # the waiting places are chosen as if there were none: all the ways are still there with every other dock taken
+    without = {n: {**st, "exit": [p for p in st["exit"] if p not in [list(d[:2]) for d in line.values()]]}
+               for n, st in lay_out(TABLE, line, 3).spec["stations"].items()}
+    assert assess(RouteGraph(TABLE, {**lay_out(TABLE, line, 3).spec, "stations": without}), 3) == assess(g, 3)
 
 
 def change(second, delay, first=(0.36, 0.90, 0.0), goes=("Stoppering", 90), limit=12.0):
