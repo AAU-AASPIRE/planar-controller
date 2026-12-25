@@ -313,7 +313,7 @@ def test_fine_cells_change_nothing_where_every_place_is_on_the_slots():
     assert set(fine.places) == set(coarse.places)
     links = lambda g: {(e.frm, e.to, e.against) for edges in g.out.values() for e in edges}
     assert links(fine) == links(coarse)
-    assert fine.keep_clear == coarse.keep_clear and fine.spot_stations == coarse.spot_stations
+    assert fine.spot_stations == coarse.spot_stations
     # a place on a slot: the 2 x 2 fine cells under it; a dock between two slots: its own 2 x 2 (not the 4 x 2 of
     # the two coarse cells it straddles)
     assert all(len(p.cells) == 4 for p in fine.places.values() if p.kind != "spot")

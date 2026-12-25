@@ -61,7 +61,6 @@ OBSTACLE_AGAIN_S = 0.5     # a move the PMC stopped (an obstacle) is sent again 
 WHEN_S = 1.0               # on a place with a wait limit, arrivals this far apart are states of their own
 AGAINST_FACTOR = 2.0       # free mode: a move against a lane's way is planned this much slower (a preference)
 HEADINGS = (0.0, 90.0, 180.0, -90.0)
-_END = object()            # (the search: a route's end with the way on counted)
 
 
 def heading(rz_deg):
@@ -260,14 +259,6 @@ class RouteGraph:
         station_of_cell = {c: p.station for p in self.places.values() if p.kind in ("dock", "queue") for c in p.cells}
         self.spot_stations = {p.name: frozenset(station_of_cell[c] for c in p.cells if c in station_of_cell)
                               for p in self.places.values() if p.kind == "spot"}
-        # the slots to keep clear (``Planner.keep_clear``): lane and free slots in a flyway with a turn spot
-        # (a shuttle turning there needs the whole flyway) or a station's dock (the way in and out)
-        fs = self.layout.flyway_size
-        flyway = lambda c: tuple(int(v // fs) for v in self.layout.center(c))
-        dock_flyways = {flyway(c) for p in self.places.values() if p.kind == "dock" for c in p.cells}
-        spot_cells = {c for p in self.places.values() if p.kind == "spot" for c in p.cells}
-        self.keep_clear = frozenset(n for n, p in self.places.items() if p.kind in ("slot", "lane")
-                                    and any(c in spot_cells or flyway(c) in dock_flyways for c in p.cells))
         self.reverse = defaultdict(list)
         for edges in self.out.values():
             for e in edges:
@@ -703,8 +694,6 @@ class Request:
     t0: float = 0.0
     first: list = field(default_factory=list)
     goal_rz: float | None = None   # deg: turned so at its goal (where the place itself says nothing)
-    then: tuple = ()               # the stations after its goal, in order: each way it may stand turned
-    #                                at its goal costed by the way on through them alone (the whole trip)
 
 
 @dataclass(frozen=True)
@@ -793,34 +782,10 @@ class Planner:
         self.node_limit = node_limit
         self.expanded = 0
         # Ties between routes about as quick (arrival times in the same ``quantum`` of seconds; 0: exactly
-        # as quick) go to the one that keeps more of the route it had (``prefer``: its moves and turns) and,
-        # with ``simple``, to the one with fewer changes of direction: a route is kept unless another is
-        # clearly quicker, and of the quick ones the straightest is taken.
+        # as quick) go to the one that keeps more of the route it had (``prefer``: its moves and turns): a route
+        # is kept unless another is clearly quicker.
         self.quantum = 0.0
-        self.simple = False
         self.no_turn = set()        # turn spots the table would not turn a shuttle on (found driving)
-        # keep_clear: no waiting on a slot the graph keeps clear (a turn spot's flyway, a station's way in):
-        # a shuttle goes through such a flyway without stopping, or waits before it (where it is);
-        # keep_s: each move or turn off the route it had to the same goal ranks this many seconds worse
-        # (the route kept, only re-timed, unless another is that much quicker)
-        self.keep_clear = False
-        self.keep_s = 0.0
-        self._onwards = {}
-
-    def onwards(self, place, then):
-        """From ``place``, turned each of the four ways, on through the docks of the stations ``then`` in
-        order, alone on the table: [s] by heading (INF: no way). Cached (the table's routes do not change)."""
-        key = (place, tuple(then), frozenset(self.no_turn))
-        if key not in self._onwards:
-            furthest, expanded = getattr(self, "_furthest", 0), self.expanded
-            costs = []
-            for k in range(4):
-                req = Request(0, 0, place, HEADINGS[k], [Visit(s, 0.0, hold=False) for s in then])
-                tl = self._route(req, Reservations(self.margin), None)
-                costs.append(INF if tl is None else max(b for _, _, b, _ in tl.visits()))
-            self._furthest, self.expanded = furthest, expanded
-            self._onwards[key] = costs
-        return self._onwards[key]
 
     def plan(self, requests, fixed=(), alone=False, previous=None):
         """({xid: Timeline}, [requests not routed]). fixed: [(xid, cells, t0, t1)] held whatever (moves in
@@ -1071,8 +1036,8 @@ class Planner:
 
         def h(place, leg):
             if leg < n:
-                return to_dock[leg].get(place, INF) + rest[leg] + least
-            return (to_goal.get(place, INF) if goal else 0.0) + least
+                return to_dock[leg].get(place, INF) + rest[leg]
+            return to_goal.get(place, INF) if goal else 0.0
 
         def station_of(leg):
             return visits[leg].station if leg < n else None
@@ -1084,14 +1049,6 @@ class Planner:
                 intervals[place] = res.safe_intervals(g.places[place].cells, req.xid, req.t0)
             return intervals[place]
 
-        # the whole trip: arriving turned each way costed by the way on (each heading's own end state)
-        onward = None
-        if req.then and goal is not None and not open_end and req.goal_rz is None and \
-                g.places[goal].rz is None:
-            onward = self.onwards(goal, req.then)
-            if min(onward) == INF:
-                onward = None
-        least = min(onward) if onward else 0.0
         self._furthest = 0                  # the furthest leg the search got to
         own = g.places[req.start].station   # the station it stands in (its queue or dock), if any
         left = self._left(req, goal)
@@ -1117,11 +1074,9 @@ class Planner:
 
         start = (req.start, heading(req.rz), 0, None, start_iv, when(req.start, req.t0))
         tie = itertools.count()
-        quantum, simple = self.quantum, self.simple
-        keep_s = self.keep_s
+        quantum = self.quantum
         goal_hd = heading(req.goal_rz) if req.goal_rz is not None and goal is not None and \
             g.places[goal].rz is None else None   # (a dock turned its station's way: that way)
-        clear = g.keep_clear if self.keep_clear else frozenset()
 
         def key(f):
             return math.floor(f / quantum) if quantum and f < INF else f
@@ -1130,24 +1085,16 @@ class Planner:
         heap = [(key(f0), 0, f0, next(tie), req.t0, start)]
         best = {start: req.t0}
         parent = {start: None}
-        extra = {start: 0}                  # moves off the route it had, changes of direction (``simple``)
+        extra = {start: 0}                  # moves and turns off the route it had
         expanded = 0
         while heap:
             _, _, f, _, t, state = heapq.heappop(heap)
-            if state[0] is _END:            # at its goal, the way on counted: the best end
-                self.expanded += expanded
-                return self._timeline(req, state[1], parent, best, visits, open_end)
             if t > best.get(state, INF) or f == INF:
                 continue
             place, hd, leg, direction, iv, _ = state
             self._furthest = max(self._furthest, leg)
             if leg == n and (open_end or ((goal is None or place == goal) and iv[1] == INF
                                           and (goal_hd is None or hd == goal_hd))):
-                if onward is not None:
-                    if onward[hd] < INF:    # to be taken once nothing else could end better
-                        fe = t + onward[hd]
-                        heapq.heappush(heap, (key(fe), 0, fe, next(tie), t, (_END, state)))
-                    continue
                 self.expanded += expanded
                 return self._timeline(req, state, parent, best, visits, open_end)
             expanded += 1
@@ -1163,16 +1110,10 @@ class Planner:
                     best[nstate] = nt
                     parent[nstate] = (state, action)
                     cost = extra[state]
-                    if action[0] == "move":
-                        e = action[4]
-                        if prefer and (e.frm, e.to) not in prefer:
-                            cost += 1               # off the route it had
-                        if simple and direction is not None and e.direction != direction:
-                            cost += 1               # a change of direction
-                    elif action[0] == "turn" and prefer and ("turn", place) not in prefer:
-                        cost += 1
+                    if prefer and action[0] in ("move", "turn"):       # off the route it had
+                        cost += ((action[4].frm, action[4].to) if action[0] == "move" else ("turn", place)) not in prefer
                     extra[nstate] = cost
-                    fn = nt + h(nstate[0], nstate[2]) + (keep_s * cost if prefer else 0.0)
+                    fn = nt + h(nstate[0], nstate[2])
                     heapq.heappush(heap, (key(fn), cost, fn, next(tie), nt, nstate))
 
             # its step at the station
@@ -1195,8 +1136,6 @@ class Planner:
                         push((place, k, leg, None, iv), t1, ("turn", t, t1, hd, k))
             # moves along the graph
             limit = WAIT_LIMIT_S.get(p.kind, INF) if state != start else INF
-            if place in clear and state != start and place != goal:
-                limit = 0.0                 # kept clear: through without stopping
             for e in g.out[place]:
                 if not g.allowed(e.to, station_of(leg), req.end if leg == n else None) and                         not (own is not None and g.places[e.to].station == own):
                     continue                # (out of the station it stands in: on through its places)
