@@ -487,6 +487,23 @@ def test_two_turns_may_wait_for_their_flyways_to_clear_at_once():
     h.assert_no_collisions()
 
 
+def test_one_sent_to_a_taken_place_turns_before_it_is_free():
+    """Verify a shuttle turns and draws up while another still stands on its target."""
+    h = Harness(SIM, {1: (0.12, 0.12, 0.0), 2: (*c(7, 5), 0.0)})
+    for xid in (1, 2):
+        h.coord.pin(xid, True)
+    assert h.send(2, 0.12, 0.12, rz_deg=90) == ErrorID.NONE
+    h.run(15)
+    waiting = h.sim.xbots[2]
+    assert abs(waiting.rz - math.radians(90)) < 0.01 and not h.results.get(2)
+    assert max(waiting.x, waiting.y) < 0.45, "beside the place"
+    assert h.sim.at(1, 0.12, 0.12, 0.0), "the one there stays as it is"
+    assert h.send(1, *c(7, 0)) == ErrorID.NONE
+    assert h.run(4, h.done(2)) and h.results[2][0][0], "straight in once it has left"
+    assert h.run(30, h.done(1)) and h.results[1][0][0]
+    h.assert_no_collisions()
+
+
 def test_a_claim_that_would_leave_no_way_out_is_not_made():
     """Verify a claim is refused when it would trap another xbot."""
     # On the strip: 3 idles in flyway (1, 0); the pinned 5 and 6 wall it off on the left. With 2's

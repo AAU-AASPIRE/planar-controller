@@ -1427,12 +1427,13 @@ class Coordinator:
                     walls |= {c for a in other.motion.actions for c in (a.frm, a.to)}
         return walls
 
-    def _static_distance(self, agent, cell, toward, around_walls=True):
-        """Steps from cell to the nearest of toward, around walls only (in line mode: on the lanes)."""
+    def _static_distance(self, agent, cell, toward, around_walls=True, leaving=frozenset()):
+        """Steps from cell to the nearest of toward, around walls only, but for the slots ``leaving`` (in line
+        mode: on the lanes)."""
         toward = set(toward)
         if cell in toward:
             return 0
-        free = self.layout.cells - (self._walls(exclude=agent) if around_walls else self._closed_cells())
+        free = self.layout.cells - ((self._walls(exclude=agent) - leaving) if around_walls else self._closed_cells())
         if self.lines:
             free -= self.lines.keep_out([cell, *toward], idle=agent.task is None)
         steps = self._steps_from(cell, free)
@@ -1461,6 +1462,11 @@ class Coordinator:
         else:
             fixed, candidates = False, [layout.flyway_center(f) for f in layout.flyways]
         blocked = self._closed_boxes() if fixed else self._statics(agent) + self._claims(agent)
+        # One that stands on the target leaves before this one gets there: it is in the way of the turn, not of
+        # the way on. (Else no spot would do, and the turn would wait until the target is free.)
+        there_now = layout.square(task.target.x, task.target.y, task.target.rz)
+        leaving = frozenset(c for o in self.agents.values() if o is not agent and self._is_wall(o)
+                            and overlap(there_now, layout.square(o.pose.x, o.pose.y, o.pose.rz)) for c in o.footprint)
         best, best_cost = None, (mapf.INF, mapf.INF)
         for spot in candidates:
             if any(overlap(layout.spot_box(spot), b) for b in blocked):
@@ -1469,7 +1475,7 @@ class Coordinator:
             there = self._static_distance(agent, agent.cell, cells, around_walls=not fixed)
             if there >= mapf.INF:
                 continue
-            on = min(self._static_distance(agent, c, target_cells, around_walls=not fixed) for c in cells)
+            on = min(self._static_distance(agent, c, target_cells, around_walls=not fixed, leaving=leaving) for c in cells)
             if on >= mapf.INF:
                 continue
             cost = (there, there + on) if fixed else (there + on, 0)
