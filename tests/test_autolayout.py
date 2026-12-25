@@ -217,6 +217,22 @@ def test_two_docks_with_nothing_between_them_have_a_direct_way():
     assert assess(RouteGraph(TABLE, {**lay_out(TABLE, line, 3).spec, "stations": without}), 3) == assess(g, 3)
 
 
+def test_a_shuttle_turns_in_the_dock_it_leaves_where_the_table_turns_one():
+    line = {**LAB, "Capping": (120, 600, 90), "Filling": (60, 360, 90), "Stoppering": (660, 360, -90),
+            "Stoppering2": (360, 900, 0), "Inspection": (120, 840, 0)}              # shut in behind Stoppering2, but for Capping
+    g = graph(lay_out(TABLE, line, 3))
+    dock = {n: st.dock for n, st in g.stations.items()}
+    def way(taken):
+        res = Reservations()
+        res.add(9, taken, 0.0, math.inf, static=True)
+        route = Planner(g).route(Request(0, 0, dock["Capping"], 90, [Visit("Inspection", 0.0, hold=False)]), res)
+        return route and [(s.kind, s.frm, s.to) for s in route.steps if s.kind in ("move", "turn")]
+    straight = [("turn", dock["Capping"], dock["Capping"]), ("move", dock["Capping"], dock["Inspection"])]
+    assert way([]) == straight and way(g.places[dock["Stoppering2"]].cells) == straight
+    beside = g.turns[dock["Capping"]] - g.places[dock["Capping"]].cells
+    assert beside and straight[0] not in (way(beside) or [])                # another in the square it would sweep
+
+
 def change(second, delay, first=(0.36, 0.90, 0.0), goes=("Stoppering", 90), limit=12.0):
     """1 leaves Filling's dock for ``goes``, 2 waits at Filling's ready place for that dock, and 3 is sent on its way after
     ``delay`` s: when each got there, and the places 2 was sent to."""

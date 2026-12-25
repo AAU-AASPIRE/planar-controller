@@ -10,8 +10,8 @@ long, and the unit's priority. The table routes all of them ahead:
   station's dock and queue, and the turn spots. A shuttle moves only along it: on a lane in its
   direction; into a station's queue only at the queue's tail and only to visit that station; forward in
   the queue to the dock; out of the dock onto a lane or straight into the next station's queue.
-* **Turns** happen only on a turn spot, a flyway's centre. A turn takes the whole flyway (its four
-  slots) while it lasts, so it is planned and reserved like a move; put turn spots off the lanes where
+* **Turns** happen only on a turn spot, a flyway's centre (also in a dock on one, as a shuttle leaves it).
+  A turn takes the whole flyway (its four slots) while it lasts, so it is planned and reserved like a move; put turn spots off the lanes where
   the table allows, and the planner keeps a turn on a lane short of the traffic it would block.
 * **Queues** grow from a station along fixed places: first come first served, no overtaking, no turning
   in a queue (a shuttle turns to the station's orientation before it joins), only shuttles that visit
@@ -259,6 +259,10 @@ class RouteGraph:
         station_of_cell = {c: p.station for p in self.places.values() if p.kind in ("dock", "queue") for c in p.cells}
         self.spot_stations = {p.name: frozenset(station_of_cell[c] for c in p.cells if c in station_of_cell)
                               for p in self.places.values() if p.kind == "spot"}
+        # where a shuttle turns, and the slots it sweeps: the spots, and a dock on one (as a shuttle leaves it)
+        spots = {self._xy_key(p.x, p.y): p.cells for p in self.places.values() if p.kind == "spot"}
+        self.turns = {p.name: spots[self._xy_key(p.x, p.y)] for p in self.places.values()
+                      if p.kind in ("spot", "dock") and self._xy_key(p.x, p.y) in spots}
         self.reverse = defaultdict(list)
         for edges in self.out.values():
             for e in edges:
@@ -1001,7 +1005,7 @@ class Planner:
                 return False
             p = g.places[place]
             nxt = []
-            if p.kind == "spot" and place not in self.no_turn:
+            if place in g.turns and place not in self.no_turn and not (g.turns[place] - p.cells) & closed:
                 nxt += [(place, k) for k in range(4) if k != hd]
             for e in g.out[place]:
                 q = g.places[e.to]
@@ -1124,15 +1128,15 @@ class Planner:
                     if end <= iv[1]:
                         push((place, hd, leg + 1, None, iv), end, ("dwell", t, begin, end, leg))
                 continue  # in a dock: its step, nothing else (it cannot turn there)
-            # a turn, on a turn spot
-            if p.kind == "spot" and place not in self.no_turn:
+            # a turn, on a turn spot (or the dock it leaves, on one: the square round it free)
+            if place in g.turns and place not in self.no_turn:
                 going = station_of(leg) or req.end            # where it is going: its own station's places
-                blocking = g.turn_blocking if g.turn_blocking and g.spot_stations.get(place, frozenset()) - {going} else 0.0
+                blocking = g.turn_blocking if p.kind == "dock" or g.spot_stations[place] - {going} else 0.0
                 for k in range(4):
                     if k == hd:
                         continue
                     t1 = t + timing.turn(wrap_angle(math.radians(HEADINGS[k] - HEADINGS[hd]))) + blocking
-                    if t1 <= iv[1]:
+                    if t1 <= iv[1] and (p.kind == "spot" or res.blocked(g.turns[place], t, t1, req.xid) is None):
                         push((place, k, leg, None, iv), t1, ("turn", t, t1, hd, k))
             # moves along the graph
             limit = WAIT_LIMIT_S.get(p.kind, INF) if state != start else INF
@@ -1209,7 +1213,7 @@ class Planner:
             elif kind == "turn":
                 _, t, t1, _, k = action
                 rz = HEADINGS[k]
-                steps.append(Step("turn", place, place, t, t1, rz, cells))
+                steps.append(Step("turn", place, place, t, t1, rz, g.turns[place]))
             elif kind == "dwell":
                 _, t, begin, end, leg = action
                 if begin > t + 1e-9:
