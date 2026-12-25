@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from planar.autolayout import assess, lay_out, main, picture, standing
+from planar.autolayout import _Ways, assess, lay_out, main, picture, ready_places, standing
 from planar.layout import Layout
 from planar.lines import LineError
 from planar.planned import Planner, Request, Reservations, RouteGraph, layout_of
@@ -185,6 +185,20 @@ def test_a_place_for_service_is_near_its_point_nobody_waits_there_and_a_shuttle_
     assert math.dist(there, point) <= 180 and there not in standing(laid.spec)
     assert laid.problems == [] and "+" in picture(graph(laid)) and graph(laid).service is not None
     assert "service" not in lay_out(TABLE, LAB, 3).spec
+
+
+def test_a_station_has_a_ready_place_beside_its_dock_where_a_shuttle_shuts_nobody_s_way():
+    g = graph(lay_out(TABLE, LAB, 6))
+    ready, ways = ready_places(g), _Ways(g)
+    assert set(ready) == {"Stoppering", "Filling", "Stoppering2", "Capping"}            # not the ends: turned any way there
+    docks = [st.dock for st in g.stations.values()]
+    for station, place in ready.items():
+        p, dock = g.places[place], g.places[g.stations[station].dock]
+        assert math.dist((p.x, p.y), (dock.x, dock.y)) <= 0.31 and not p.cells & dock.cells
+        for a in g.stations:                                # with a shuttle there, still a way from every station to every other
+            assert set(ways.trips(a, ways.taken([*docks, place]))) == set(g.stations) - {a}, (station, a)
+    x, y = (round(1000 * v) for v in (g.places[ready["Filling"]].x, g.places[ready["Filling"]].y))
+    assert (x, y) == (540, 900)                             # along the edge: straight in once the dock is free
 
 
 def test_a_service_point_with_no_free_place_near_it_is_said_and_the_line_is_laid_out_without():

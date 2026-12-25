@@ -498,7 +498,8 @@ simulated driver or Planar Motor's simulator), not yet behind the OPC UA interfa
 A route layout can be made from where the stations are, instead of by hand (`planar/autolayout.py`, about a
 second): the docks at the stations' points, and waiting places shared by all shuttles, chosen so that a shuttle
 finds a way from every station to every other with all the other places taken. The Infeed gets a queue only where
-there are too few waiting places for every shuttle. It says in plain words what is not
+there are too few waiting places for every shuttle. At each station `ready_places` names the free place beside the dock
+where the next shuttle for it waits, turned as the dock wants. It says in plain words what is not
 good about a layout, also about one made by hand. With `"service": [x, y]`, the line's service point, the free place
 near it is kept for a shuttle that a person takes off the table, and the others are chosen as if one stood there:
 

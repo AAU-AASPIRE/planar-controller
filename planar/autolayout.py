@@ -23,6 +23,9 @@ What is given and what is chosen:
   the free slot near that point (``SERVICE_MM``) where a shuttle shuts the fewest ways, then the nearest. Nobody waits there,
   and the other places are chosen as if a shuttle stood on it.
 
+* **A ready place** at each station (``ready_places``, from the route graph, not in the layout): the free slot beside its dock
+  with the quickest way in, where the next shuttle for it waits turned as the dock wants while another is served there.
+
 They are chosen so that nobody standing where the layout says to stand is in anybody's way: from every station there is
 a way to every other, its turn included, with a shuttle on every other dock, queue place and waiting place (a
 *well-formed* infrastructure: Cap, Vokrinek and Kleiner 2015), and from every waiting place to every station. Where the stations stand too close for that, a way that
@@ -49,6 +52,8 @@ REACH_MM = 200.0             # a dock is entered and left from the free slots th
 GAP_MM = 330.0               # the queue may start this far off: a slot left between, the way out of the dock
 SERVICE_MM = 180.0           # the place for service is this near the point given for it
 QUEUES = 6                   # the best queues for which waiting places are looked for
+READY_MM = 310.0             # a ready place is this near its station's dock
+TURN_BLOCKING_S = 1.0        # a turn in front of another station's dock counts this much longer: it is the way in there
 UNREACHED_S = 10_000.0       # a pair of stations with no way between them counts this much: fewest first,
 DOCK_SHUT_S = 100.0          # then those with a way only once another station's dock is free, then the travel
 
@@ -196,7 +201,7 @@ def _spec(table, docks, comment="") -> dict:
     """The route layout of these docks alone: every free slot beside a dock a way in and out, nobody waiting anywhere."""
     links = {name: _beside(table, name, docks, REACH_MM, across=True) for name in docks}
     return {"comment": comment or "Laid out by planar.autolayout from where the stations are.",
-            "variant": "laid out automatically", "free": True, "fine": True,
+            "variant": "laid out automatically", "free": True, "fine": True, "turnBlocking": TURN_BLOCKING_S,
             "table": {"cols": table.cols, "rows": table.rows, "holes": sorted([c, r] for c, r in table.holes)},
             "stations": {name: {"dock": list(d), "entry": links[name], "exit": links[name]} for name, d in docks.items()}}
 
@@ -327,6 +332,37 @@ def _waiting(ways, queue, count) -> tuple[float, tuple]:
             break
         cost, chosen = least[0], chosen + (least[2],)
     return cost, chosen
+
+
+def ready_places(graph) -> dict:
+    """{station: the free slot where the next shuttle for it waits while its dock is taken, turned as the dock wants}: the
+    one with the quickest way in, the travel it costs the others counted, among those where a shuttle shuts nobody's way
+    (with one on every other dock). A station with a queue has none, nor one that takes a shuttle turned any way (the ends),
+    nor one with no such slot near its dock."""
+    ways = _Ways(graph)
+    if graph.service is not None:
+        ways.always = ways.cells[graph.service]
+    infeed = graph.stations.get(INFEED)
+    queue = infeed.queue if infeed is not None else ()
+    nobody, found = _cost(ways, queue, ()), {}
+    for name, st in graph.stations.items():
+        if name == INFEED or st.queue or st.rz is None:
+            continue
+        dock, options = graph.places[st.dock], []
+        others = ways.taken([o.dock for n, o in graph.stations.items() if n != name])
+        for n in _slots(graph).values():
+            p = graph.places[n]
+            if n in queue or math.hypot(p.x - dock.x, p.y - dock.y) * 1000 > READY_MM or ways.cells[n] & ways.cells[st.dock]:
+                continue
+            way_in = ways._search(n, [heading(st.rz)], others, {st.dock: name}).get(name)
+            if way_in is None:
+                continue
+            detour = _cost(ways, queue, (n,)) - nobody
+            if detour < DOCK_SHUT_S / 2:                     # (more: it shuts a way)
+                options.append((round(way_in + detour / len(graph.stations), 3), n))
+        if options:
+            found[name] = min(options)[1]
+    return found
 
 
 def _far(graph, name) -> float:
