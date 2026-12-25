@@ -1649,7 +1649,7 @@ class PlannedTable:
         return self.timelines.get(xid)
 
     def reroute(self, xid, visits, now, priority=None, end=None):
-        """The unit's plan from here on, changed (a step failed: say, to the Outfeed to be scrapped). A step
+        """The unit's plan from here on, changed (a step failed: say, to the Outfeed to be rejected). A step
         at a station it is held at ends."""
         order = self.orders[xid]
         order.visits = list(visits)

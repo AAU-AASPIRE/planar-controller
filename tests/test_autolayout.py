@@ -70,7 +70,7 @@ def test_a_station_two_others_shut_in_is_not_laid_out_and_the_first_given_stays(
 
 
 def test_too_many_shuttles_for_the_table_are_said_to_be():
-    stations = {**LAB, "Scrap": (600, 840, None), "Filling": (60, 600, 90), "Stoppering": (360, 900, 0),
+    stations = {**LAB, "Reject": (600, 840, None), "Filling": (60, 600, 90), "Stoppering": (360, 900, 0),
                 "Capping": (120, 360, 90), "Stoppering2": (600, 600, -90), "Inspection": (600, 360, -90)}
     stations.pop("Infeed")
     with pytest.raises(LineError, match="no room on the table for 7 shuttles"):

@@ -161,7 +161,7 @@ A visit with `hold=False` (the Outfeed's unloading) ends after its time.
 step under way at a station keeps its shuttle there. It does this when:
 
 - a plan is submitted or changed (`submit`);
-- a unit is rerouted (`reroute`): its step failed, and it goes on to the Outfeed to be scrapped, say. The
+- a unit is rerouted (`reroute`): its step failed, and it goes on to the Outfeed to be rejected, say. The
   step it was held at ends;
 - a station is more than 2 s late with its go (`REPLAN_LATE_S`). The step is then assumed to take 2 s
   more each time.
@@ -173,7 +173,7 @@ the product agent.
 
 ```sh
 python tools/demo_planned.py                          # the lab's table, the simulated driver
-python tools/demo_planned.py --slow 1.8 --reroute 3   # fillers slower than booked; unit 3 scrapped
+python tools/demo_planned.py --slow 1.8 --reroute 3   # fillers slower than booked; unit 3 rejected
 python tools/demo_planned.py --driver pmc --table sim --shuttles 3   # Planar Motor's simulator
 python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live --gif
 ```

@@ -1,7 +1,7 @@
 """Planned mode, shown: units' plans routed on the table in space and time, executed, plotted.
 
     python tools/demo_planned.py                          # the lab's table, the simulated driver
-    python tools/demo_planned.py --slow 1.3 --reroute 3   # stoppering slower than booked; unit 3 scrapped there
+    python tools/demo_planned.py --slow 1.3 --reroute 3   # stoppering slower than booked; unit 3 rejected there
     python tools/demo_planned.py --driver pmc --table sim # Planar Motor's simulator (tools/pmc-sim.ps1 start)
     python tools/demo_planned.py --driver pmc --table sim --shuttles 3 --tour --rounds 2 --live
 
@@ -210,7 +210,7 @@ def main():
     p.add_argument("--shuttles", type=int, default=5)
     p.add_argument("--stop", type=float, default=16.0, help="the stoppering stations' booked time, s")
     p.add_argument("--slow", type=float, default=1.0, help="the stoppering stations' actual time over the booked")
-    p.add_argument("--reroute", type=int, metavar="XID", help="scrap this unit at its stoppering station: on to the Outfeed")
+    p.add_argument("--reroute", type=int, metavar="XID", help="reject this unit at its stoppering station: on to the Outfeed")
     p.add_argument("--tour", action="store_true", help="every station, clockwise from the Infeed")
     p.add_argument("--rounds", type=int, default=1, help="units per shuttle, one after the other")
     p.add_argument("--live", action="store_true", help="show the run in a window as it goes")
@@ -316,7 +316,7 @@ def execute(args, g, driver, pmc, starts):
             took_s = need.setdefault(s.visit.id, s.visit.duration * slow * rng.uniform(0.9, 1.1))
             if args.reroute == xids.get(xid) and s.visit.station in STOPPERS and not rerouted and now - track.dwell_since > 2:
                 rerouted = True
-                print(f"{now:6.1f} s  unit {args.reroute}: its stoppering failed, scrapped: on to the Outfeed", flush=True)
+                print(f"{now:6.1f} s  unit {args.reroute}: its stoppering failed, rejected: on to the Outfeed", flush=True)
                 table.reroute(xid, [Visit("Outfeed", 2.0, hold=False)], now)
                 replans.append(now)
                 continue
