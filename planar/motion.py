@@ -92,7 +92,7 @@ class MotionStream:
                 of[str(xid)] = [round(value, 2) for pose in path for value in pose]
                 self._told[xid] = end
         if of:
-            told = {"at": round(first, 3), "ms": [round((t - first) * 1000.0) for t, _ in batch], "of": of}
+            told = {"at": round(first, 4), "ms": [round((t - first) * 1000.0, 1) for t, _ in batch], "of": of}
             self.client.publish(self.topic, json.dumps(told, separators=(",", ":")), qos=0, retain=False)
 
 
