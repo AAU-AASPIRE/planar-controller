@@ -8,7 +8,7 @@ import math
 import os
 import signal
 
-from . import lines, mqtt_publisher, zones
+from . import lines, motion, mqtt_publisher, zones
 from .driver import DriverError
 from .modules import PlanarController
 from .opcua_server import OpcUaServer
@@ -223,6 +223,7 @@ async def main():
         tasks = [asyncio.create_task(server.run())]
         if args.mqtt:
             client = mqtt_publisher.connect(args.mqtt)
+            motion.MotionStream(client, f"{args.mqtt_topic}/motion").follow(driver)
             tasks.append(asyncio.create_task(
                 mqtt_publisher.MqttPublisher(ctl, client, args.mqtt_topic, args.mqtt_period).run()))
         if args.autostart:
