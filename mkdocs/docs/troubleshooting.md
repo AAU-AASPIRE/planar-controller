@@ -51,7 +51,7 @@ usually XbotNotDetected (28), when its xbot is missing, landed or in a zone swit
 | 26 AngleNotAllowed | An Rz that is not a multiple of 90 degrees, away from a spot. | Use a multiple of 90, or put the target on a flyway centre. |
 | 33 ZoneClosed | The target is in a zone that is switched off. | Switch the zone on again. |
 | 27, 28 | No PMC; the xbot is missing or switched off. | Reset the table; check the xbot. |
-| 21, 22, 23, 28, 29, 30 | The xbot failed before and has not been reset since. | Stop, Reset and Start the shuttle ([example](examples.md#recover-a-shuttle-after-a-fault)). |
+| 4 NotReady, the shuttle Aborted | The xbot failed before (the shuttle's `ErrorID` says how) and has not been reset since. | Clear, Reset and Start the shuttle ([example](examples.md#recover-a-shuttle-after-a-fault)). |
 | 29 XbotCrooked | The xbot is turned off the axes away from a spot, and cannot travel. | Put it on a flyway centre, or square to the axes, by hand or with PMT. |
 
 ## A move fails
@@ -60,7 +60,7 @@ The skill turns Failed with an ErrorID:
 
 | ErrorID | Why | What to do |
 | --- | --- | --- |
-| 21 XbotFault | The PMC put the xbot in a fault. Most often `XBOT_OBSTACLE_DETECTED`: its obstacle check stopped the xbot near another xbot's way (see [below](#known-limitations)). | Stop, Reset and Start the shuttle; the occupant keeps it. Then send the move again. |
+| 21 XbotFault | The PMC put the xbot in a fault. Most often `XBOT_OBSTACLE_DETECTED`: its obstacle check stopped the xbot near another xbot's way (see [below](#known-limitations)). | Clear, Reset and Start the shuttle; the occupant keeps it. Then send the move again. |
 | 23 MotionTimeout | A motion took half as long again as the PMC said, and 2 s more. | Was the xbot obstructed, or paused by another program? |
 | 30 MotionDeviated | A motion ended somewhere other than where it was sent: something stopped it. | As for 21. |
 | 28 XbotNotDetected | The xbot was switched off on its way: an accident, a zone switched off, landed. | Reset the shuttle; its Resetting recovers an xbot after an accident. |
@@ -139,7 +139,7 @@ pmclib cannot delete a zone. Restart the simulation to clear zones a test define
   measured on Planar Motor's simulator ([the trail rule](planner.md#keeping-out-of-another-xbots-trail)).
   It makes the stops rare, but not impossible: one was seen where a target only touched the
   corner of another xbot's start slot. A stopped move fails with XbotFault (21), and the shuttle
-  must be Stopped, Reset and Started before it moves again.
+  must be Cleared, Reset and Started before it moves again.
 - **Sizes**: the controller assumes 120 mm xbots and 240 mm flyways.
 - **Motion**: xbots travel only square to the axes, and turn only on flyway centres and where four
   flyways meet.

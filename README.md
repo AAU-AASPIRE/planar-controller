@@ -207,6 +207,8 @@ Abort is taken from anyone.
   PMC refuses, the planner lines them up during the Resetting). The auto routing does not turn the
   xbots, so with `IdleRz` set the Resetting then turns each shuttle to it on a flyway centre before
   the table is Idle. A Stop meanwhile stops them.
+- A shuttle whose xbot fails (see After a failure) aborts by itself, with the ErrorID; the table and
+  the other shuttles go on.
 - A shuttle's Resetting recovers its xbot if the PMC switched it off after an accident (and waits
   up to 15 s for it to levitate), and checks that its xbot is there.
 - Hold pauses the xbots where they are, in the middle of a move or a turn (the table's: every
@@ -263,9 +265,10 @@ of or across the zone, or stands across its edge, and NotReady (4) when the zone
 on.
 
 **After a failure.** When a move fails because of its xbot (21, 22, 23, 28, 29, 30), the PMC
-stops the xbot and the shuttle refuses every Start with that ErrorID until it is Stopped, Reset
-and Started again; its Resetting checks the xbot afresh. The occupant keeps the shuttle
-throughout, and meanwhile the others go around the xbot. Blocked (20) and Interrupted (7) leave
+stops the xbot and the shuttle goes to Aborted with that ErrorID: it takes no Start until it is
+Cleared, Reset and Started again; its Resetting checks the xbot afresh. The occupant keeps the
+shuttle throughout, and meanwhile the others go around the xbot. A shuttle in Execute takes the
+next Start, so whoever plans with it can go by its state. Blocked (20) and Interrupted (7) leave
 the xbot fit for the next Start.
 
 A typical run: `PlanarTable/Module/Reset`, wait for Idle, `Start`; then per product

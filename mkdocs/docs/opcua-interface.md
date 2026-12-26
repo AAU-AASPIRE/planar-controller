@@ -202,8 +202,8 @@ subscribe.
 
 When a move fails because of the xbot (XbotFault 21, PmcError 22, MotionTimeout 23,
 XbotNotDetected 28, XbotCrooked 29, MotionDeviated 30), the PMC stops the xbot and the
-controller remembers the failure. The shuttle refuses every Start with that ErrorID until it is
-Stopped, Reset and Started again. Its Resetting checks the xbot afresh. Meanwhile the xbot stays
+shuttle goes to Aborted with that ErrorID. It takes no Start until it is Cleared, Reset and
+Started again. Its Resetting checks the xbot afresh. Meanwhile the xbot stays
 where it stopped, and the others go around it. The occupant keeps the shuttle throughout. See
 [Recover a shuttle after a fault](examples.md#recover-a-shuttle-after-a-fault).
 

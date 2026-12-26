@@ -308,15 +308,15 @@ released, a free xbot left between slots steps back onto the nearest slot.
 ## Recover a shuttle after a fault
 
 When the PMC faults an xbot, e.g. `XBOT_OBSTACLE_DETECTED`, the move fails with XbotFault (21).
-The shuttle then refuses Starts with that ErrorID until it is Stopped, Reset and Started again.
-Its Resetting checks the xbot afresh. The occupant keeps the shuttle throughout.
+The shuttle goes to Aborted with that ErrorID and takes no Start until it is Cleared, Reset and
+Started again. Its Resetting checks the xbot afresh. The occupant keeps the shuttle throughout.
 
 ```python
 async def recover(planar, shuttle, session):
-    """After a MoveToPosition failed with 21, 22, 23, 28, 29 or 30 the shuttle refuses new Starts
-    with that ErrorID until it is Stopped, Reset and Started again."""
+    """After a MoveToPosition failed with 21, 22, 23, 28, 29 or 30 the shuttle is Aborted, and takes
+    no Start until it is Cleared, Reset and Started again."""
     module = (shuttle, "Module")
-    await planar.call(module, "Stop", text(session))
+    await planar.call(module, "Clear", text(session))
     await planar.wait_for((*module, "State"), (STOPPED,))
     await planar.call(module, "Reset", text(session))
     if await planar.wait_for((*module, "State"), (IDLE, STOPPED), timeout=30) == STOPPED:
@@ -327,7 +327,7 @@ async def recover(planar, shuttle, session):
 
 ```text
 failed with 21
-start again: (False, 21)
+start again: (False, 4)
 recovered; moves again: (60.0, 420.0, 0.0)
 ```
 

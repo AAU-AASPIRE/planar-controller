@@ -54,6 +54,40 @@ def test_stop_interrupts_and_abort_needs_a_reset():
     assert cell.run(10, lambda: skill.state == SkillState.SUCCEEDED)
 
 
+def test_a_shuttle_that_takes_no_move_any_more_is_aborted_until_it_is_brought_back():
+    """Verify a latched xbot fault takes the shuttle out of Execute, and Clear, Reset and Start bring it back."""
+    cell = Cell({1: c(0, 0), 2: c(0, 1)})
+    cell.up()
+    shuttle, skill = cell.s[1], cell.skill(1)
+    shuttle.occupation.occupy("A")
+    cell.move(1, "A", *c(7, 0))
+    cell.run(0.3)
+    cell.sim.stop(1)                                           # behind the controller's back: it ends up elsewhere
+    assert cell.run(20, lambda: skill.state == SkillState.FAILED)
+    assert skill.error == ErrorID.MOTION_DEVIATED, "the call says why it failed"
+    assert (shuttle.state, shuttle.error) == (ModuleState.ABORTED, ErrorID.MOTION_DEVIATED)
+    assert shuttle.occupation.holds("A"), "whose it was lets it go"
+    assert (cell.table.state, cell.s[2].state) == (ModuleState.EXECUTE, ModuleState.EXECUTE), "the others go on"
+    assert cell.move(1, "A", *c(7, 0)) == (False, ErrorID.NOT_READY)
+    for command, state in (("Clear", ModuleState.STOPPED), ("Reset", ModuleState.IDLE), ("Start", ModuleState.EXECUTE)):
+        assert shuttle.command(command, "A") == (True, ErrorID.NONE)
+        assert cell.run(5, lambda: shuttle.state == state)
+    assert cell.move(1, "A", *c(7, 0)) == (True, ErrorID.NONE)
+    assert cell.run(10, lambda: skill.state == SkillState.SUCCEEDED)
+
+
+def test_a_shuttle_that_only_did_not_get_there_goes_on():
+    """Verify an interrupted move leaves the shuttle in Execute: it takes the next one."""
+    cell = Cell({1: c(0, 0)})
+    cell.up()
+    cell.s[1].occupation.occupy("A")
+    cell.move(1, "A", *c(7, 0))
+    cell.run(0.3)
+    cell.skill(1).stop("A")
+    assert cell.run(5, lambda: cell.skill(1).state == SkillState.FAILED)
+    assert cell.s[1].state == ModuleState.EXECUTE
+
+
 def test_table_commands_reach_every_shuttle():
     """Verify table lifecycle commands propagate to shuttle modules."""
     cell = Cell({1: c(0, 0), 2: c(7, 1)})

@@ -209,6 +209,7 @@ class Coordinator:
         self.agents = {}
         self.connected = False
         self.on_connection_lost = None
+        self.on_fault = None       # on_fault(xid, error): it takes no move until its shuttle is reset (check_xbot)
         self.on_tick = []
         self._done = set()
         self._next_action = 0
@@ -1254,6 +1255,8 @@ class Coordinator:
             pass
         agent.fault = error
         self._drop(agent, error)
+        if self.on_fault:
+            self.on_fault(agent.xid, error)
 
     def _drop(self, agent, error):
         """Discard an xbot's motion state and fail any pending task."""

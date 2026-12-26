@@ -133,6 +133,7 @@ class PlanarController:
         self.coordinator.on_tick.append(self.table.poll)
         self.coordinator.pinned_by = self._pinned
         self.coordinator.on_connection_lost = self.table.fail
+        self.coordinator.on_fault = self._locked
 
     @property
     def modules(self):
@@ -229,6 +230,14 @@ class PlanarController:
         return OK if error == ErrorID.NONE else refuse(error)
 
     # --- asked by the coordinator, with the lock held ------------------------------------
+
+    def _locked(self, xid, error):
+        """An xbot that takes no move until its shuttle is reset: the shuttle goes to Aborted with why, once its move has
+        failed. In Execute it would be given the next unit, and the one after, and refuse them all (Order0088)."""
+        shuttle = self.shuttles.get(xid)
+        if shuttle is not None and shuttle.state in (ModuleState.IDLE, ModuleState.EXECUTE, ModuleState.HOLDING,
+                                                     ModuleState.HELD, ModuleState.UNHOLDING):
+            shuttle.fail(error)       # (Resetting and Stopping end by themselves, and say it)
 
     def _pinned(self, xid):
         """Prevent displacement of unavailable or occupied idle shuttles unless displace_held permits it."""

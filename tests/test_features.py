@@ -198,8 +198,8 @@ def test_an_xbot_the_pmc_switched_off_after_an_accident_is_recovered_by_its_shut
     assert cell.run(1, lambda: cell.skill(1).state == SkillState.FAILED)
     assert cell.skill(1).error == ErrorID.XBOT_NOT_DETECTED
     assert cell.coord.snapshot(1)[2] == "ACCIDENT (XBOT_DISABLED)"
-    assert cell.s[1].command("Stop", "A") == (True, ErrorID.NONE)
-    assert cell.run(1, lambda: cell.s[1].state == ModuleState.STOPPED)
+    assert cell.s[1].state == ModuleState.ABORTED
+    assert cell.s[1].command("Clear", "A") == (True, ErrorID.NONE)
     assert cell.s[1].command("Reset", "A") == (True, ErrorID.NONE)
     assert cell.run(2, lambda: cell.s[1].state == ModuleState.IDLE), cell.s[1].error
     assert cell.s[1].command("Start", "A") == (True, ErrorID.NONE)

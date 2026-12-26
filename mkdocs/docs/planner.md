@@ -316,7 +316,7 @@ XbotFault (21), and one it stops reporting, or switches off, with XbotNotDetecte
 command the PMC refuses fails with PmcError (22).
 
 A failed xbot is stopped where it is and becomes a wall: the others are planned around it. Its
-shuttle refuses new moves until it is Stopped, Reset and Started again.
+shuttle is Aborted, and takes no move until it is Cleared, Reset and Started again.
 
 ## Straight moves
 
