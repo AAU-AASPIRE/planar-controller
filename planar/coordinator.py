@@ -1255,6 +1255,7 @@ class Coordinator:
             pass
         agent.fault = error
         self._drop(agent, error)
+        self.height.fail(agent.xid, error)
         if self.on_fault:
             self.on_fault(agent.xid, error)
 

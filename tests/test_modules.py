@@ -76,6 +76,35 @@ def test_a_shuttle_that_takes_no_move_any_more_is_aborted_until_it_is_brought_ba
     assert cell.run(10, lambda: skill.state == SkillState.SUCCEEDED)
 
 
+@pytest.mark.parametrize("cut_off_by", ["a fault", "an Abort"])
+@pytest.mark.parametrize("name", ["Land", "MoveToPosition"])
+def test_a_shuttle_brought_back_takes_every_skill_again(name, cut_off_by):
+    """Verify no skill stays Aborted behind a shuttle that says Execute, whatever ended it."""
+    cell = Cell({1: c(0, 0), 2: c(0, 1)})
+    cell.up()
+    shuttle, skill = cell.s[1], cell.s[1].skills[name]
+    shuttle.occupation.occupy("A")
+    to = {} if name == "Land" else {"X": c(7, 0)[0], "Y": c(7, 0)[1], "Rz": 0.0}
+    assert skill.start("A", to) == (True, ErrorID.NONE)
+    cell.run(0.04)
+    assert skill.state == SkillState.RUNNING
+    if cut_off_by == "a fault":
+        cell.sim.xbots[1].fault = "XBOT_OBSTACLE_DETECTED"
+        assert cell.run(1, lambda: shuttle.state == ModuleState.ABORTED)
+        assert (skill.state, skill.error) == (SkillState.FAILED, ErrorID.XBOT_FAULT), "the call says why it failed"
+        cell.sim.xbots[1].fault = cell.sim.xbots[1].motion = None
+    else:
+        shuttle.command("Abort", "")
+        assert skill.state == SkillState.ABORTED
+    cell.run(4)
+    for command, state in (("Clear", ModuleState.STOPPED), ("Reset", ModuleState.IDLE), ("Start", ModuleState.EXECUTE)):
+        assert shuttle.command(command, "A") == (True, ErrorID.NONE)
+        assert cell.run(5, lambda: shuttle.state == state)
+    if name == "MoveToPosition" or not cell.coord.agents[1].landed:
+        assert skill.start("A", to) == (True, ErrorID.NONE)
+        assert cell.run(20, lambda: skill.state == SkillState.SUCCEEDED)
+
+
 def test_a_shuttle_that_only_did_not_get_there_goes_on():
     """Verify an interrupted move leaves the shuttle in Execute: it takes the next one."""
     cell = Cell({1: c(0, 0)})

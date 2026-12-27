@@ -63,3 +63,8 @@ class HeightMoves:
 
     def cancel(self, xid):
         self.going.pop(xid, None)
+
+    def fail(self, xid, error):
+        """The xbot failed otherwise (the coordinator saw its fault first): what was under way has failed with it."""
+        if xid in self.going:
+            self.going.pop(xid)[2](False, error, None)

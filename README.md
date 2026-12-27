@@ -187,7 +187,7 @@ cannot get there.
 Start from Idle, Succeeded or Failed; Succeeded returns to Idle after 1.5 s; Stop → Stopping →
 Failed with Interrupted (the xbot ends the motion it is on, a straight run that may cross several
 slots, and stays there); Abort → Aborted at once (the
-xbot stops where it is); Reset only from Aborted. The gate, in order: the caller holds the
+xbot stops where it is); Reset only from Aborted, by the skill's own or with the shuttle's. The gate, in order: the caller holds the
 occupation (5), the shuttle and the table are in Execute (4), the skill is not running (6), the
 parameters are in range (8), then the PMC, the xbot and the target (6, 21, 25 to 29 and 33
 below).

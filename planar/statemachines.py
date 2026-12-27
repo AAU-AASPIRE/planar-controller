@@ -411,12 +411,16 @@ class Module:
             }[name](*arguments)
 
     def reset(self) -> Answer:
-        """Enter Resetting from Stopped and run initialization if the parent permits it."""
+        """Enter Resetting from Stopped and run initialization if the parent permits it. The skills an Abort cut off are Idle again:
+        the line commands the module, not each of its skills, and one that says Execute has to take the next call."""
         with self._lock:
             if self.state != ModuleState.STOPPED:
                 return refuse(ErrorID.NOT_READY)
             if self.parent is not None and self.parent.state not in (ModuleState.IDLE, ModuleState.EXECUTE):
                 return refuse(ErrorID.NOT_READY)
+            for skill in self.skills.values():
+                if skill.state == SkillState.ABORTED:
+                    skill._set(SkillState.IDLE, ErrorID.NONE)
             self._set(ModuleState.RESETTING, ErrorID.NONE)
             self._run_procedure(self._resetting, self._reset_done)
             return OK
