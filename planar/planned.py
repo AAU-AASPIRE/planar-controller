@@ -233,11 +233,11 @@ class RouteGraph:
                     raise LineError(f"turnSpots: all, junctions, all+junctions or a list of points, not {spots!r}")
                 if spots in ("all", "all+junctions"):
                     for fw in sorted(layout.flyways):
-                        if self._spot_cells_free(fw) and fw not in self.unused:
+                        if self._has_turn_slot(self.layout.flyway_cells(fw)) and fw not in self.unused:
                             self._spot(*layout.flyway_center(fw))
                 if spots in ("junctions", "all+junctions"):
                     for jx, jy in layout.junctions:
-                        if self._spot_cells_free_at((jx, jy)) and not self.layout.spot_cells((jx, jy)) & self.unused_cells:
+                        if self._has_turn_slot(self.layout.spot_cells((jx, jy))) and not self.layout.spot_cells((jx, jy)) & self.unused_cells:
                             self._spot(jx, jy)
             else:
                 for x, y in _points(spots, "turnSpots", 0):
@@ -427,15 +427,9 @@ class RouteGraph:
         for x, y in exits:
             self._link(dock.place, self._resolve(x, y, f"docks.{name}: exit"))
 
-    def _spot_cells_free_at(self, spot):
-        """Free mode: has the square round this spot a slot to turn from (a free one, a lane's or a dock's)?"""
-        return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock")
-                   for c in self.layout.spot_cells(spot))
-
-    def _spot_cells_free(self, flyway):
-        """Free mode: has this flyway a slot to turn from (a free one, a lane's or a dock's)?"""
-        return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock")
-                   for c in self.layout.flyway_cells(flyway))
+    def _has_turn_slot(self, cells):
+        """Free mode: is one of these cells a slot to turn from (a free one, a lane's or a dock's)?"""
+        return any(c in self._owner and self.places[self._owner[c]].kind in ("slot", "lane", "dock") for c in cells)
 
     def _straight_links(self):
         """Free mode, ``straight``: straight moves along the lines through the flyways' centres, from a turn
@@ -725,10 +719,10 @@ class Reservations:
         for s in timeline.steps:
             self.add(timeline.xid, s.cells, s.t0, s.t1)
 
-    def drop_static(self, xid=None, keep=()):
-        """Drop the statics of xid (None: of every shuttle but those in keep)."""
+    def drop_static(self, xid):
+        """Drop the statics of one shuttle."""
         for c, held in self.by_cell.items():
-            self.by_cell[c] = [h for h in held if not h[3] or (h[2] != xid if xid is not None else h[2] in keep)]
+            self.by_cell[c] = [h for h in held if not h[3] or h[2] != xid]
 
     def copy(self):
         other = Reservations(self.margin)
@@ -736,20 +730,26 @@ class Reservations:
             other.by_cell[c] = list(held)
         return other
 
+    def _held(self, c, xid):
+        """The holds of the others on a cell that count: (from, to)."""
+        for a, b, x, _ in self.by_cell.get(c, ()):
+            if x != xid:
+                yield a, b
+
     def blocked(self, cells, t0, t1, xid):
         """The latest end (plus the margin) of another's hold on these cells overlapping [t0, t1], or None."""
         m = self.margin
         latest = None
         for c in cells:
-            for a, b, x, _ in self.by_cell.get(c, ()):
-                if x != xid and a - m < t1 and t0 < b + m:
+            for a, b in self._held(c, xid):
+                if a - m < t1 and t0 < b + m:
                     latest = b + m if latest is None else max(latest, b + m)
         return latest
 
     def safe_intervals(self, cells, xid, start=0.0):
         """The times these cells are free of others: [(from, to)], from start on."""
         m = self.margin
-        held = sorted((a - m, b + m) for c in cells for a, b, x, _ in self.by_cell.get(c, ()) if x != xid)
+        held = sorted((a - m, b + m) for c in cells for a, b in self._held(c, xid))
         out = []
         t = start
         for a, b in held:
@@ -1033,7 +1033,6 @@ class Planner:
         to_goal = g.distances_to(goal, speed) if goal else None
         rest = [0.0] * (n + 1)          # from leg k's dock: its step and everything after
         tail = to_goal.get(docks[-1], INF) if (goal and n) else 0.0
-        rest[n] = 0.0
         for k in reversed(range(n)):
             nxt = to_dock[k + 1].get(docks[k], INF) if k + 1 < n else tail
             rest[k] = visits[k].duration + nxt + rest[k + 1]
@@ -1709,11 +1708,11 @@ class PlannedTable:
                 gone = {s.visit for s in track.timeline.steps[:track.k] if s.kind == "dwell"}
                 visits = [v for v in visits if v not in gone]
                 order.visits = [v for v in order.visits if v not in gone]
-            requests.append(Request(xid, (self._due(xid, place, visits), order.priority), place, rz, visits, order.end,
+            requests.append(Request(xid, (self._due(place, visits), order.priority), place, rz, visits, order.end,
                                     t0, first))
         return requests, fixed
 
-    def _due(self, xid, place, visits):
+    def _due(self, place, visits):
         """How far the shuttle is from its next dock along the route graph (s; 0: docked there): the
         order the table routes the shuttles in. On a one-way lane one cannot go before the one ahead of it
         but by sending that one all the way round, so the one ahead is routed first; the units' priority

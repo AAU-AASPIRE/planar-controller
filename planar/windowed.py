@@ -60,32 +60,6 @@ class WindowedReservations(Reservations):
             if x != xid and (static or a < self.horizon):
                 yield a, b
 
-    def blocked(self, cells, t0, t1, xid):
-        m = self.margin
-        latest = None
-        for c in cells:
-            for a, b in self._held(c, xid):
-                if a - m < t1 and t0 < b + m:
-                    latest = b + m if latest is None else max(latest, b + m)
-        return latest
-
-    def safe_intervals(self, cells, xid, start=0.0):
-        m = self.margin
-        held = sorted((a - m, b + m) for c in cells for a, b in self._held(c, xid))
-        out = []
-        t = start
-        for a, b in held:
-            if b <= t:
-                continue
-            if a > t:
-                out.append((t, a))
-            t = max(t, b)
-            if t == INF:
-                break
-        if t < INF:
-            out.append((t, INF))
-        return out
-
 
 class WindowedTable:
     """The paths for the goals a port sends (see the module's description)."""

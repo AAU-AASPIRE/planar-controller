@@ -1023,7 +1023,7 @@ class Coordinator:
             if here is not None and (at_target_xy or (turn and is_square_aligned(target.rz))):
                 self._turn_here(agent, here, target.rz)
                 return
-            self._leave_dock(agent, self._toward(agent, task), target)
+            self._leave_dock(agent, self._toward(task), target)
             return
 
         if turn:
@@ -1230,7 +1230,7 @@ class Coordinator:
         t = task.target
         return self.layout.footprint(t.x, t.y, t.rz) & self.layout.cells
 
-    def _toward(self, agent, task):
+    def _toward(self, task):
         """Return the task's turn-spot cells, or its target cells if no turn is pending."""
         if task.spot is not None:
             return self.layout.spot_cells(task.spot)
