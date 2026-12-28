@@ -365,7 +365,6 @@ def test_a_layout_is_fetched_from_a_url_as_from_an_aas_server():
 
         def log_message(self, *args):
             """Suppress HTTP request logging during the test."""
-            pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

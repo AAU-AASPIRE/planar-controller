@@ -15,7 +15,6 @@ POINT_TOLERANCE_M = 0.0005
 
 class LineError(ValueError):
     """An invalid lane definition or a layout incompatible with the table."""
-    pass
 
 
 @dataclass(frozen=True)

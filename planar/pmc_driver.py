@@ -318,21 +318,6 @@ class PmcDriver(Driver):
                 self._next_label(), int(xid), pm.ROTATIONMODE.NO_ANGLE_WRAP, wrap_angle(float(rz) - now),
                 float(self.turn_speed), float(self.turn_accel), pm.POSITIONMODE.RELATIVE))
 
-    def status(self, xid):
-        """The PMC's full status of one xbot (``get_xbot_status``): {state, label (its last command's),
-        buffer_blocked, buffered (motions queued), x, y, rz}."""
-        with self._pmc():
-            s = xbot_cmd.get_xbot_status(int(xid))
-            pos = list(s.feedback_position_si)
-            return {"state": s.xbot_state.name, "label": s.cmd_label, "buffer_blocked": s.is_motion_buffer_blocked,
-                    "buffered": s.buffered_motion_count, "x": pos[0], "y": pos[1], "rz": pos[5]}
-
-    def pmc_status(self):
-        """The PMC's own state (``get_pmc_status``): PMC_FULLCTRL when it is running; PMC_ERRORHANDLING,
-        PMC_ERROR and the others when it is not."""
-        with self._pmc():
-            return sys_cmd.get_pmc_status().name
-
     def stop(self, xid=0):
         """Stop one xbot, or all for xid=0, and clear its queued motion commands."""
         with self._pmc():

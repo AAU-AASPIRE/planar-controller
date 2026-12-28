@@ -57,10 +57,6 @@ class Instance:
         best = min((self._dist[i].get(u, INF) for u in self.adj[cell] if self.may_enter(i, u)), default=INF)
         return best + 1 if best < INF else INF
 
-    def reachable(self, i):
-        """Whether this xbot can reach its goal from its start."""
-        return self.dist(i, self.starts[i]) < INF
-
     def successors(self, i, cell):
         """Return waiting and legal adjacent positions from which the goal remains reachable."""
         return [cell] + [v for v in self.adj[cell] if self.may_enter(i, v) and self.dist(i, v) < INF]

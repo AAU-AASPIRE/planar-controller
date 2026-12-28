@@ -10,7 +10,6 @@ _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 
 class ZoneError(ValueError):
     """Invalid zone JSON, coordinates or speed scaling."""
-    pass
 
 
 @dataclass(frozen=True)

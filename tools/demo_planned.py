@@ -38,7 +38,6 @@ matplotlib.use("TkAgg" if "--live" in sys.argv else "Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle  # noqa: E402
 
-from planar.layout import Layout  # noqa: E402
 from planar.planned import Order, PlannedTable, Planner, Request, RouteGraph, Visit, conflicts  # noqa: E402
 
 def _table(name):
