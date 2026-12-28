@@ -494,8 +494,9 @@ order, their booked times, its priority) and route every shuttle's way through t
 (`planar/planned.py`). It routes along a directed route graph of lanes, docks, queues and turn spots
 (`config/routes/`). The routes are made in priority order, each around the ones above it, and run by
 dependencies. At a dock a shuttle waits for its product agent's go, and the table routes all again when
-a dock is late or a unit is rerouted. A library and a demo so far (`tools/demo_planned.py`, on the
-simulated driver or Planar Motor's simulator), not yet behind the OPC UA interface:
+a dock is late or a unit is rerouted. It is a library, with a demo (`tools/demo_planned.py`, on the
+simulated driver or Planar Motor's simulator), and not behind the OPC UA interface. aaspire-mas's transport
+agent moves the line's shuttles with it, with a short horizon (`planar/windowed.py`):
 [planned mode](mkdocs/docs/planned-mode.md).
 
 A route layout can be made from where the modules stand, instead of by hand (`planar/autolayout.py`, about a
@@ -531,21 +532,7 @@ python -m planar.autolayout --check config/routes/lab.json
 
 ## Development
 
-| | |
-| --- | --- |
-| `planar/statemachines.py` | occupation, module state manager, skill core |
-| `planar/modules.py` | the table and shuttle modules on the coordinator |
-| `planar/coordinator.py` | turns tasks into plans and plans into motions |
-| `planar/mapf.py` | the multi-xbot planner |
-| `planar/lines.py` | line mode: the layout, its slot graph and who may use which slots |
-| `planar/autolayout.py` | a route layout made from where the modules stand, and what is not good about one |
-| `planar/zones.py` | the zones of `ZONES` |
-| `planar/layout.py` | the table: flyways, holes, slots, footprints, boxes |
-| `planar/driver.py` | what the coordinator needs from a PMC; a driver for another kind of table implements its `connect`, `read`, `move`, `rotate` and `stop`, the rest is optional |
-| `planar/pmc_driver.py`, `planar/sim_driver.py` | pmclib, and a kinematic stand-in for tests |
-| `planar/opcua_server.py` | the OPC UA address space |
-| `planar/__main__.py` | settings, start-up, autostart |
-| `tests/harness.py` | the table and its shuttles on the stand-in, with the tests' own clock |
+What each file does, and how they work together: [architecture](mkdocs/docs/architecture.md).
 
 ```bash
 pip install -r requirements.txt dependencies/pmclib-117.9.1-py3-none-any.whl pytest

@@ -17,10 +17,16 @@ extend it, e.g. with a driver for another kind of table.
 | `planar/rounded_path.py` | Quarter-circle path geometry and conservative swept footprint for the experimental executor and kinematic simulator. |
 | `planar/layout.py` | `Layout`: the table's geometry, the slots, footprints, spots, boxes and trails. |
 | `planar/lines.py` | Line mode: the layout's JSON (or AAS) form, the slot graph, and which slots each xbot may use. |
+| `planar/planned.py` | Planned mode: every shuttle's route in space and time from the units' plans, and its execution by dependencies. A library, not behind the OPC UA interface. |
+| `planar/windowed.py` | Planned mode's search with a short horizon, for goals that come one at a time. aaspire-mas's transport agent moves the line's shuttles with it. |
+| `planar/autolayout.py` | A route layout made from where the modules stand, and what is not good about one. |
+| `planar/height.py` | Landing and levitating a shuttle where it stands. |
 | `planar/zones.py` | The zones of `ZONES`. |
 | `planar/driver.py` | `Driver`: what the coordinator needs from a PMC; `Reading`, `DriverError`. |
 | `planar/pmc_driver.py` | `PmcDriver`: a real PMC, or Planar Motor's simulator, through pmclib. |
 | `planar/sim_driver.py` | `SimDriver`: a kinematic stand-in for the tests, on the tests' own clock. |
+| `planar/motion.py` | The shuttles' motion over MQTT, as fast as the PMC is read. |
+| `planar/mqtt_publisher.py` | The table's live state over MQTT, for the web UI's live view. |
 
 ## Threads and the lock
 
