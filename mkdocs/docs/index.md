@@ -10,7 +10,7 @@ A client (an orchestrator, a product agent) works with it in four steps:
 1. Reset and Start the table, once.
 2. Occupy a shuttle with a session of its own.
 3. Run the shuttle's `MoveToPosition` skill to each dock, as often as it likes.
-4. Release the shuttle.
+4. Dismiss the shuttle where it is not needed any more, and release it.
 
 The controller does the rest. Every xbot on the table moves as part of one plan, so shuttles get
 past each other in narrow passages, and idle ones step aside and come back. Requests for the
@@ -83,7 +83,7 @@ The code is in `planar/`; [Architecture](architecture.md) goes through it.
 | docked | An xbot anywhere else: at a dock between slots, on a flyway centre, turned. |
 | spot | Where the PMC can turn an xbot: a flyway centre, or a point where four flyways meet. |
 | claim | The slots an xbot reserves for a turn, or for its last moves onto a dock between slots. |
-| pinned | An xbot the planner may not push: its shuttle is occupied and not moving, for instance. |
+| pinned | An xbot the planner may not push: its shuttle keeps the place it was sent to, for instance. |
 | loading queue | Where the free shuttles wait, the head of it on the loading dock. |
 | lane, turn spot, idle area | The parts of a line layout in [line mode](line-mode.md). |
 | zone | A rectangle of the table that the PMC can switch off, or where it slows the xbots down. |

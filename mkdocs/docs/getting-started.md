@@ -130,7 +130,8 @@ INFO planar.coordinator: table slots:
    `X = 780`, `Y = 660`, `Rz = 90`. It answers `[true, 0]` at once. `State` turns 1 (Running),
    then 3 (Succeeded) when the xbot has arrived, and 0 (Idle) 1.5 s later. `Results` hold where
    it ended. `PlanarShuttle1/Equipment/Xbot/X`, `Y` and `Rz` show the pose as it moves.
-5. Call `Release` with your session.
+5. Call `Dismiss` of `PlanarShuttle1/Equipment/Xbot` with your session: until then the xbot stays where you
+   sent it. Then call `Release` of its `Occupation`.
 
 A refused call answers `[false, ErrorID]`; see [ErrorID](opcua-interface.md#errorid).
 
@@ -180,6 +181,8 @@ async def main():
         print("Start:", await skill.call_method(f"{ns}:Start", text(session), number(780), number(660), number(90)))
         state = await wait(("PlanarShuttle1", "Skills", "MoveToPosition", "State"), (3, 4))  # Succeeded, Failed
         print("ended in state", state)
+        xbot = await node("PlanarShuttle1", "Equipment", "Xbot")  # it stays there until it is dismissed
+        print("Dismiss:", await xbot.call_method(f"{ns}:Dismiss", text(session)))
         print("Release:", await occupation.call_method(f"{ns}:Release", text(session)))
 
 

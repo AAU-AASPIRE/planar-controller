@@ -69,10 +69,10 @@ docker compose down              # stop
 | `SHUTTLES` | the ids the PMC knows | e.g. `1,2,3` |
 | `AUTOSTART` | `0` | `1`: Reset and Start the table at start-up, and keep trying while the PMC is not there yet |
 | `CASCADE` | `1` | `0`: the table's Reset, Start and Clear do not reach the shuttles; each is commanded on its own, as the line plans it (Stop and Abort always reach them) |
-| `DISPLACE_HELD` | `0` | `1`: the planner may push occupied shuttles that are not moving |
+| `DISPLACE_HELD` | `0` | `1`: the planner may push shuttles that keep their place too |
 | `BLOCKED_TIMEOUT_S` | `0` | seconds a move may wait without getting closer before it fails with Blocked (20); `0`: it waits until the way is free or it is stopped |
-| `LOADING_DOCK` | empty | `X,Y` in mm, e.g. `60,180`: the xbots nobody holds queue up there, and the table's Reset sends them there (see below); empty: an xbot nobody holds stays where it was |
-| `IDLE_RZ` | empty | degrees, a multiple of 90, e.g. `0`: the xbots nobody holds are turned to it, and the table's Reset turns every shuttle to it; empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA |
+| `LOADING_DOCK` | empty | `X,Y` in mm, e.g. `60,180`: the xbots nobody needs where they are queue up there, and the table's Reset sends them there (see below); empty: such an xbot stays where it was |
+| `IDLE_RZ` | empty | degrees, a multiple of 90, e.g. `0`: the xbots nobody needs where they are are turned to it, and the table's Reset turns every shuttle to it; empty: as they are. Also `PlanarTable/Equipment/IdleRz` over OPC UA |
 | `MODE` | `free` | `free`: the xbots may travel anywhere on the table; `line`: only on the lanes of `LINE_LAYOUT` (see [Line mode](#line-mode)); `auto`: `line` if the layout has lanes, else `free` |
 | `LINE_LAYOUT` | empty | the layout (lanes, an idle area, or both; in free mode only its idle area is used), a file in `config/` (e.g. `config/line-layout.json`) or an `http(s)://` URL to fetch it from at start-up |
 | `ZONES` | empty | zones of the table to switch off for putting xbots on or taking them off, or to slow down in: a file in `config/` (see `config/zones.example.json`) or URL (see [Zones](#zones)) |
@@ -145,6 +145,8 @@ async def main():
         skill = await node("PlanarShuttle1", "Skills", "MoveToPosition")
         print("Start:", await skill.call_method(f"{ns}:Start", text(session), number(780), number(660), number(90)))
         print("State:", await wait(("PlanarShuttle1", "Skills", "MoveToPosition", "State"), (3, 4)))  # 3: arrived
+        xbot = await node("PlanarShuttle1", "Equipment", "Xbot")  # it stays there until it is dismissed
+        print("Dismiss:", await xbot.call_method(f"{ns}:Dismiss", text(session)))
         print("Release:", await occupation.call_method(f"{ns}:Release", text(session)))
 
 
@@ -166,6 +168,7 @@ Namespace `urn:aau:smartproductionlab:planar`. Modules: `PlanarTable` and `Plana
 | `Skills/MoveToPosition/Start(Session, X, Y, Rz)`, `Stop`, `Abort`, `Reset` `(Session)` | shuttles only; mm and degrees |
 | `Skills/MoveToPosition/State`, `ErrorID`, `Parameters/X,Y,Rz`, `Results/X,Y,Rz` | results: where it ended |
 | `Equipment/Xbot/X`, `Y`, `Rz`, `XbotState` | shuttles: the live pose (mm, degrees in (-180, 180]); NaN until the PMC has been read, at the first Reset. `XbotState` is the PMC's (`XBOT_IDLE`, ...), `ACCIDENT (...)` when the PMC switched it off after an accident; `UNKNOWN` until the first Reset |
+| `Equipment/Xbot/KeepsPlace`, `Dismiss(Session)` | shuttles: whether the xbot stays where its last move sent it, and that it is not needed there any more, from whoever may command the shuttle, not while its skill runs (Busy 6); see [How the xbots move](#how-the-xbots-move) |
 | `Equipment/Xbot/SetPayload(Session, PayloadKg, CgHeight)` | shuttles, the occupant's, not while its skill runs: tell the PMC what the xbot carries (kg, its centre of gravity mm above the xbot); see [Payload](#payload) |
 | `Equipment/Xbot/PayloadKg`, `PayloadCgHeight`, `MaxAcceleration` | shuttles: the payload as the PMC was told it or has it (read at every Reset), and the acceleration the PMC allows with it (m/s²), which its moves keep to; NaN while unknown |
 | `Equipment/Xbot/SetSpeed(Session, Speed, Acceleration)`; `Speed`, `Acceleration` | shuttles: keep the xbot slower than the table (m/s, m/s²; 0 or NaN: no limit of its own), whoever may command the shuttle; and how fast its moves are (NaN until the first Reset). See [Speed](#speed) |
@@ -273,7 +276,7 @@ the xbot fit for the next Start.
 
 A typical run: `PlanarTable/Module/Reset`, wait for Idle, `Start`; then per product
 `PlanarShuttle1/Occupation/Occupy(id)`, `Skills/MoveToPosition/Start(id, x, y, rz)`, wait for
-State 3, ... , `Release(id)`.
+State 3, ... , `Equipment/Xbot/Dismiss(id)` once it is empty, `Occupation/Release(id)`.
 
 ## How the xbots move
 
@@ -292,15 +295,19 @@ State 3, ... , `Release(id)`.
 - A new plan is made as soon as anything changes (a request, an xbot taken or let go, a claim),
   without stopping the others: an xbot on its way is planned on from where its motion ends, and
   nobody enters a slot it has still to leave until it has left it.
-- Idle xbots nobody holds go back to where they were, or with `LOADING_DOCK` queue up there:
+- A move means go there and stay there: from then on the xbot keeps its place (`KeepsPlace`) until its next
+  move or until it is dismissed (`Dismiss`), whoever occupies the shuttle, and also after a Stop, an Abort or a
+  failed move. While it keeps its place it is never pushed: a module may be working on it. On its way, or waiting
+  for its place, it may be moved aside. Occupying says who may command a shuttle, not where it has to be.
+- Xbots that keep no place go back to where they were, or with `LOADING_DOCK` queue up there:
   the first on the slot under the dock, the others on the slots nearest to it, along the
   table's edge rather than into the table. When the first is taken, the queue closes up with as
-  few moves as it can. With `IdleRz` set, an idle xbot nobody holds that is turned otherwise
-  (released after a turned dock, or `IdleRz` changed) turns to it on the nearest clear flyway;
+  few moves as it can. With `IdleRz` set, an xbot that keeps no place and is turned otherwise
+  (dismissed at a turned dock, or `IdleRz` changed) turns to it on the nearest clear flyway;
   a request for it replaces the turn at once.
-- An xbot whose shuttle is occupied and not moving is never pushed (a module may be working on
-  it), nor one whose shuttle is not in Idle or Execute. If such xbots wall a target off, the move
-  waits until they leave (or fails with Blocked after `BLOCKED_TIMEOUT_S`, if that is set).
+- An xbot whose shuttle is not in Idle or Execute is not pushed either. If such xbots, or those that
+  keep their place, wall a target off, the move waits until they leave (or fails with Blocked after
+  `BLOCKED_TIMEOUT_S`, if that is set).
 - Requests for the same place are served in the order they were made: a younger one waits, on a
   slot where the planner can move it aside, until the older one has arrived there and left again.
 - Plans are executed by dependencies, not by time: an xbot starts into a slot only once the xbot
@@ -320,7 +327,7 @@ State 3, ... , `Release(id)`.
   or a step back onto a slot is checked against the other xbots' real squares. Into a gap between
   two xbots it touches on both sides it comes from one xbot width beside the gap, straight in,
   and leaves the same way.
-- An unoccupied xbot left off the slots steps back onto the nearest one.
+- An xbot that keeps no place and is off the slots steps back onto the nearest one.
 
 ## Speed
 

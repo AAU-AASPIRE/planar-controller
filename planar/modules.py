@@ -22,10 +22,11 @@ class MoveToPosition(SkillBody):
     ]
     RESULTS = ["X", "Y", "Rz"]
 
-    def __init__(self, coordinator, xid):
-        """Bind the skill to a coordinator and xbot ID."""
+    def __init__(self, coordinator, xid, sent):
+        """Bind the skill to a coordinator and xbot ID; sent: the xbots that keep the place they are sent to."""
         self.coordinator = coordinator
         self.xid = xid
+        self.sent = sent
 
     @staticmethod
     def _pose(values):
@@ -41,6 +42,8 @@ class MoveToPosition(SkillBody):
         error = self.coordinator.submit(self.xid, self._pose(values), finished)
         if error != ErrorID.NONE:
             finished(False, error)
+            return
+        self.sent.add(self.xid)
 
     def halt(self):
         """Request orderly completion of the committed motion before interrupting the skill."""
@@ -105,6 +108,7 @@ class PlanarController:
         log.info('planner: %s', planner)
         self.shuttle_ids = list(shuttle_ids)
         self.displace_held = displace_held
+        self.sent = set()  # the shuttles that keep their place: sent there, and not dismissed since
         clock = self.coordinator.clock
 
         coordinator = self.coordinator
@@ -125,7 +129,7 @@ class PlanarController:
                              resuming=lambda xid=xid: coordinator.resume(xid),
                              parent=self.table)
             shuttle.add_skill("MoveToPosition", MoveToPosition.PARAMETERS, MoveToPosition.RESULTS,
-                              MoveToPosition(self.coordinator, xid))
+                              MoveToPosition(self.coordinator, xid, self.sent))
             shuttle.add_skill("Land", Land.PARAMETERS, Land.RESULTS, Land(self.coordinator, xid))
             shuttle.add_skill("Levitate", Levitate.PARAMETERS, Levitate.RESULTS, Levitate(self.coordinator, xid))
             self.shuttles[xid] = shuttle
@@ -216,6 +220,22 @@ class PlanarController:
             error = self.coordinator.set_speed(xid, speed, accel)
         return OK if error == ErrorID.NONE else refuse(error)
 
+    def dismiss(self, xid, session):
+        """The shuttle is not needed any more where it was sent to: the planner may move it again, out of the others' way
+        and into the loading queue. Whoever may command the shuttle says so, not while its skill runs."""
+        shuttle = self.shuttles[xid]
+        with self.lock:
+            if not shuttle.occupation.allows(session):
+                return refuse(ErrorID.NOT_PERMITTED)
+            if any(s.active for s in shuttle.skills.values()):
+                return refuse(ErrorID.BUSY)
+            self.sent.discard(xid)
+        return OK
+
+    def keeps_place(self, xid):
+        """Whether the shuttle stays where it was sent to, until its next move or until it is dismissed."""
+        return xid in self.sent
+
     def zone_command(self, name, operation, session):
         """Deactivate or Activate a zone: whoever may command the table (its occupant, or anyone while it
         is not occupied).
@@ -240,10 +260,12 @@ class PlanarController:
             shuttle.fail(error)       # (Resetting and Stopping end by themselves, and say it)
 
     def _pinned(self, xid):
-        """Prevent displacement of unavailable or occupied idle shuttles unless displace_held permits it."""
+        """Whether the planner has to leave the shuttle where it is: it cannot move, or it keeps its place. On its way there it
+        may be pushed aside: it goes on afterwards. Who occupies it does not matter: that says who may command it, not
+        where it has to be."""
         shuttle = self.shuttles.get(xid)
         if shuttle is None:
             return True  # not offered as a shuttle: nobody here may move it
         moving = any(s.active for s in shuttle.skills.values())
         usable = shuttle.state in (ModuleState.IDLE, ModuleState.EXECUTE)  # (Held: it stays put too)
-        return not usable or (shuttle.occupation.occupied and not moving and not self.displace_held)
+        return not usable or (xid in self.sent and not moving and not self.displace_held)

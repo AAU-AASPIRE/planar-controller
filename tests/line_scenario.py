@@ -211,9 +211,10 @@ class ProductAgent:
         finally:
             if holding:
                 self.docks[holding].release()
-            answer = await opc.call((product.shuttle, "Occupation"), "Release", _s(session))
-            if answer != (True, 0):
-                self.report.problem(f"{product.name}: Release {product.shuttle} answered {answer}")
+            for what, command in ((("Equipment", "Xbot"), "Dismiss"), (("Occupation",), "Release")):
+                answer = await opc.call((product.shuttle, *what), command, _s(session))
+                if answer != (True, 0):
+                    self.report.problem(f"{product.name}: {command} {product.shuttle} answered {answer}")
             print(f"{product.name} on {product.shuttle}: {product.outcome} "
                   f"({' -> '.join(f'{s} {t:.1f}s' for s, t in product.steps)})", flush=True)
 

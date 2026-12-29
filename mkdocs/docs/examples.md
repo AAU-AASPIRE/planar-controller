@@ -134,6 +134,7 @@ async def first_move(endpoint):
         try:
             print("arrived at", await move(planar, "PlanarShuttle1", session, 780, 660, 90))
         finally:
+            await planar.call(("PlanarShuttle1", "Equipment", "Xbot"), "Dismiss", text(session))
             await planar.call(shuttle, "Release", text(session))
     finally:
         await planar.disconnect()
@@ -206,6 +207,7 @@ async def make_product(planar, all_shuttles, process):
             await move(planar, shuttle, session, x, y, rz)
             await process(dock, shuttle)  # the shuttle stays where it is meanwhile
     finally:
+        await planar.call((shuttle, "Equipment", "Xbot"), "Dismiss", text(session))  # empty: out of the others' way
         await planar.call((shuttle, "Occupation"), "Release", text(session))
     return shuttle
 
@@ -238,9 +240,9 @@ products made on ['PlanarShuttle3', 'PlanarShuttle2', 'PlanarShuttle1']
 
 The agents send their shuttles to the same docks without coordinating. The controller serves
 requests for the same place in the order they were made: a later shuttle waits nearby until the
-one before it has left. An occupied shuttle that is not moving stays where it is while the
-module works on it; the planner never pushes it aside. Only reserve a dock in your agents
-if the module itself needs it.
+one before it has left. A shuttle that has arrived stays where it was sent while the module works on
+it, until its next move or until it is dismissed; the planner never pushes it aside. Only reserve a
+dock in your agents if the module itself needs it.
 
 ## Carry a filled vial gently
 

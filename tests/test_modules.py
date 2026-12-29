@@ -1,6 +1,7 @@
 """The table and shuttle modules on the simulated driver, as an orchestrator uses them."""
 
 import math
+import random
 
 import pytest
 
@@ -156,24 +157,121 @@ def test_only_the_occupant_commands_an_occupied_module_but_anyone_aborts():
     assert shuttle.occupation.release("A") == (True, ErrorID.NONE)
 
 
-def test_an_occupied_idle_xbot_is_not_pushed_a_free_one_is():
-    """Verify occupied idle xbots stay pinned while free ones may move aside."""
-    # xbot 2 sits in the way in the lower lane; the upper lane is blocked at i=3 by xbot 3.
+def _walled_off():
+    """Xbots 2 and 3 sent to where they stand, in the way of xbot 1: 2 in the lower lane, 3 in the upper one."""
+    cell = Cell({1: c(0, 0), 2: c(4, 0), 3: c(3, 1)})
+    cell.up()
+    for xid, at in ((1, c(0, 0)), (2, c(4, 0)), (3, c(3, 1))):
+        assert cell.s[xid].occupation.occupy("run") == (True, ErrorID.NONE)
+        assert cell.move(xid, "run", *at) == (True, ErrorID.NONE)
+    assert cell.run(5, lambda: all(cell.skill(x).state == SkillState.SUCCEEDED for x in (1, 2, 3)))
+    cell.ctl.coordinator.patience_s = 3
+    return cell
+
+
+def test_a_shuttle_keeps_the_place_it_was_sent_to_until_it_is_dismissed():
+    cell = _walled_off()
+    assert cell.ctl.keeps_place(2)
+    cell.move(1, "run", *c(7, 0))
+    assert cell.run(10, lambda: cell.skill(1).state == SkillState.FAILED)
+    assert cell.skill(1).error == ErrorID.BLOCKED
+    assert cell.sim.at(2, *[v / 1000 for v in c(4, 0)])
+    assert cell.ctl.dismiss(2, "another") == (False, ErrorID.NOT_PERMITTED)
+    assert cell.ctl.dismiss(2, "run") == (True, ErrorID.NONE)
+    assert not cell.ctl.keeps_place(2) and cell.s[2].occupation.holder == "run", "still the run's to command"
+    cell.move(1, "run", *c(7, 0))
+    assert cell.run(30, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
+    cell.run(10)
+    assert cell.sim.at(2, *[v / 1000 for v in c(4, 0)]), "pushed aside and brought back"
+    assert not cell.sim.collisions
+
+
+def test_a_shuttle_that_was_sent_nowhere_is_pushed_whoever_occupies_it():
     cell = Cell({1: c(0, 0), 2: c(4, 0), 3: c(3, 1)})
     cell.up()
     for xid in (1, 2, 3):
-        cell.s[xid].occupation.occupy(f"S{xid}")
-    cell.ctl.coordinator.patience_s = 3
-    skill = cell.s[1].skills["MoveToPosition"]
-    cell.move(1, "S1", *c(7, 0))
-    assert cell.run(10, lambda: skill.state == SkillState.FAILED)
-    assert skill.error == ErrorID.BLOCKED
-    assert cell.sim.at(2, *[v / 1000 for v in c(4, 0)])
-    cell.s[2].occupation.release("S2")
-    cell.move(1, "S1", *c(7, 0))
-    assert cell.run(30, lambda: skill.state == SkillState.SUCCEEDED)
-    cell.run(10)
-    assert cell.sim.at(2, *[v / 1000 for v in c(4, 0)]), "pushed aside and brought back"
+        cell.s[xid].occupation.occupy("run")
+    cell.move(1, "run", *c(7, 0))
+    assert cell.run(30, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
+    assert not cell.sim.collisions
+
+
+def test_a_shuttle_keeps_its_place_whatever_becomes_of_its_occupant_and_of_itself():
+    cell = _walled_off()
+    two, there = cell.s[2], [v / 1000 for v in c(4, 0)]
+    assert two.occupation.release("run") == (True, ErrorID.NONE)
+    assert cell.ctl.keeps_place(2), "nobody has it: it still stays"
+    two.abort()
+    for command in ("Clear", "Reset", "Start"):
+        assert two.command(command, "") == (True, ErrorID.NONE)
+        cell.run(1)
+    assert two.state == ModuleState.EXECUTE and cell.ctl.keeps_place(2)
+    cell.move(1, "run", *c(7, 0))
+    assert cell.run(10, lambda: cell.skill(1).state == SkillState.FAILED)
+    assert cell.sim.at(2, *there)
+    assert cell.ctl.dismiss(2, "") == (True, ErrorID.NONE), "nobody has it: anybody may say so"
+    assert cell.ctl.dismiss(2, "") == (True, ErrorID.NONE), "said twice"
+    cell.move(1, "run", *c(7, 0))
+    assert cell.run(30, lambda: cell.skill(1).state == SkillState.SUCCEEDED)
+    assert not cell.sim.collisions
+
+
+def test_a_shuttle_stopped_on_its_way_keeps_where_it_stands_and_is_not_dismissed_while_it_moves():
+    cell = Cell({1: c(0, 0)}, loading_dock=(0.06, 0.06))
+    cell.up()
+    cell.s[1].occupation.occupy("run")
+    assert not cell.ctl.keeps_place(1)
+    cell.move(1, "run", *c(7, 0))
+    cell.run(0.6)
+    assert cell.ctl.dismiss(1, "run") == (False, ErrorID.BUSY)
+    assert cell.skill(1).stop("run") == (True, ErrorID.NONE)
+    assert cell.run(5, lambda: cell.skill(1).state == SkillState.FAILED)
+    x = cell.x(1)
+    cell.run(5)
+    assert cell.x(1) == x and x > 0.1, "what it carries may be on it: it goes to no queue by itself"
+    assert cell.ctl.dismiss(1, "run") == (True, ErrorID.NONE)
+    assert cell.run(10, lambda: abs(cell.x(1) - 0.06) < 0.001), "empty again: into the loading queue"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_nothing_moves_a_shuttle_that_keeps_its_place(seed):
+    """Five shuttles sent about at random, aborted and brought back up, released, occupied again and dismissed: one that was sent
+    somewhere and stands never moves before its next move, or before it is dismissed."""
+    rng = random.Random(seed)
+    cell = Cell({k + 1: c(k, 0) for k in range(5)}, layout=Layout(cols=4, rows=3), loading_dock=(0.06, 0.06))
+    cell.up()
+    kept, pushed = {}, set()
+
+    def watch():
+        for xid, xb in cell.sim.xbots.items():
+            if not cell.ctl.keeps_place(xid) or cell.skill(xid).active:
+                before = kept.pop(xid, None)
+                if before is None and not cell.skill(xid).active and xb.motion is not None:
+                    pushed.add(xid)
+            else:
+                assert kept.setdefault(xid, (xb.x, xb.y)) == (xb.x, xb.y), f"{xid} was moved from its place at {cell.t:.2f} s"
+    cell.watch = watch
+    for xid in cell.s:
+        cell.s[xid].occupation.occupy("run")
+    for _ in range(60):
+        xid = rng.randint(1, 5)
+        shuttle, what = cell.s[xid], rng.random()
+        if what < 0.6:
+            cell.move(xid, "run", *c(rng.randint(0, 7), rng.randint(0, 5)))
+        elif what < 0.8:
+            cell.ctl.dismiss(xid, "run")
+        elif what < 0.9:
+            shuttle.abort()
+            for command in ("Clear", "Reset", "Start"):
+                shuttle.command(command, "run")
+                cell.run(0.3)
+            cell.skill(xid).reset("run")
+        else:
+            shuttle.occupation.release("run")
+            cell.run(1)
+            shuttle.occupation.occupy("run")
+        cell.run(rng.uniform(0.1, 3))
+    assert pushed, "one that does not keep its place goes to the queue"
     assert not cell.sim.collisions
 
 

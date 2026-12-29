@@ -91,7 +91,7 @@ The planner moves an xbot when it is on the lattice, fit (no fault), not busy wi
 not fenced in a closed zone, and either:
 
 - it has a task, or
-- it is free: nobody holds it, so the planner may push it out of the way and bring it back
+- it is free: it keeps no place, so the planner may push it out of the way and bring it back
   (see [Pinned xbots](#pinned-xbots)).
 
 Every other xbot is a **wall**: the slots it covers, the slots it has claimed, and the slots of
@@ -179,7 +179,7 @@ The coordinator plans again at once whenever any of these changes:
 - the claims;
 - who has a task, and which slot each wants.
 
-That covers a new request, an xbot occupied or released, a turn or dock claimed, and a zone
+That covers a new request, an xbot dismissed, a turn or dock claimed, and a zone
 switched off. When the last plan left an xbot short of where it wants to be, the coordinator
 also plans again a second later.
 
@@ -415,8 +415,9 @@ A turn of a free xbot to the idle orientation makes no request wait: any request
 
 ## Idle xbots
 
-An xbot is free when nobody holds it: its shuttle is not occupied, or it is not offered as a
-shuttle and the planner may move it. Free xbots keep out of the way:
+An xbot is free when it keeps no place: its shuttle was sent nowhere since the start, or it was
+dismissed there (`Equipment/Xbot/Dismiss`). Who occupies the shuttle does not matter: that says who
+may command it, not where it has to be. Free xbots keep out of the way:
 
 - Pushed aside by a plan, a free xbot comes back to its place when the plan is done.
 - Without a loading dock, its place is where it was: the slot its last move ended on, or the
@@ -439,7 +440,7 @@ dock first: the one to occupy for the next product.
 ### The idle orientation
 
 With `IdleRz` set, a free xbot turned otherwise turns to it on the nearest clear flyway centre.
-That happens when a shuttle is released at a dock facing another way, or when `IdleRz` is
+That happens when a shuttle is dismissed at a dock facing another way, or when `IdleRz` is
 changed. Such a turn is the coordinator's own task, and any request for the xbot replaces it at
 once. A turn that fails is not tried again for 10 s.
 
@@ -458,8 +459,13 @@ nothing of the lanes; the lanes apply from then on.
 The planner never pushes a **pinned** xbot. The modules decide which xbots are pinned, at the
 moment the planner plans:
 
-- A shuttle that is occupied and not moving is pinned: a module may be working on it. With
-  `DISPLACE_HELD=1`, such shuttles may be pushed too.
+- A shuttle keeps the place it was sent to (`Equipment/Xbot/KeepsPlace`) from the end of its move until
+  its next move, or until it is dismissed: a module may be working on it, and what it carries may be on
+  it. That holds however the move ended, whoever occupies the shuttle, and after a Stop or an Abort. On
+  its way, or waiting for its place, it may be pushed aside. With `DISPLACE_HELD=1`, shuttles that keep
+  their place may be pushed too.
+- Restarting the controller forgets it: then every shuttle is Stopped, and so pinned, until it is brought
+  up again.
 - A shuttle whose module is not in Idle or Execute is pinned: Stopped, Held, Aborted, ...
 - An xbot that is not offered as a shuttle is pinned: nobody here may command it.
 

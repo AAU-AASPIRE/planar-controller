@@ -332,6 +332,11 @@ class OpcUaServer:
                            [SESSION, _argument("PayloadKg", ua.ObjectIds.Double, "kg"),
                             _argument("CgHeight", ua.ObjectIds.Double, "mm above the xbot")])
 
+        # Whether it stays where its last move sent it, so that nothing moves it while it is needed there; Dismiss: it is
+        # not any more (whoever may command the shuttle).
+        await self._variable(xbot, "KeepsPlace", lambda: self.ctl.keeps_place(xid), ua.VariantType.Boolean)
+        await self._method(xbot, "Dismiss", lambda s: self.ctl.dismiss(xid, s), [SESSION])
+
         # How fast its moves are (m/s, m/s^2): the table's, or less as SetSpeed (whoever may
         # command the shuttle) and its payload keep it to; NaN until the first Reset.
         coordinator = self.ctl.coordinator

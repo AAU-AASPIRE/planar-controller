@@ -73,8 +73,9 @@ The skill turns Failed with an ErrorID:
 By default a move waits for its way to clear for as long as it takes. When the skill stays
 Running, something walls off its target or its way:
 
-- **Pinned shuttles**: an occupied shuttle that is not moving is never pushed. Is a shuttle
-  standing on, or in front of, the target, occupied by an agent that forgot it?
+- **Pinned shuttles**: a shuttle that was sent somewhere stays there until its next move, or until it
+  is dismissed. Is one standing on, or in front of, the target, with `KeepsPlace` true, that an agent
+  forgot to `Dismiss`?
 - **Docked xbots**: xbots between slots are walls until they leave.
 - **A closed zone** in the way.
 - **An older request for the same place**: requests are served in order; this one waits

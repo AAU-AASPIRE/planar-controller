@@ -33,6 +33,7 @@ Objects
     |                        State, ErrorID, Parameters/X, Y, Rz, Results/X, Y, Rz
     +-- Equipment
         +-- Xbot        X, Y, Rz, XbotState
+                        KeepsPlace, Dismiss(Session)
                         SetPayload(Session, PayloadKg, CgHeight); PayloadKg, PayloadCgHeight,
                         MaxAcceleration
                         SetSpeed(Session, Speed, Acceleration); Speed, Acceleration
@@ -69,7 +70,7 @@ a module is occupied is published; the session never is.
 | | |
 | --- | --- |
 | `Occupy(Session)` | Takes the module for this session. Answers NotPermitted (5) while another session holds it, OutOfRange (8) for an empty session. Occupying again with the same session is accepted. |
-| `Release(Session)` | Lets it go. NotPermitted (5) unless this session holds it. |
+| `Release(Session)` | Lets it go. NotPermitted (5) unless this session holds it. A shuttle stays where it was sent until it is dismissed (`Equipment/Xbot/Dismiss`), whoever occupies it. |
 | `Occupied` | Boolean. |
 
 Only the occupant may command an occupied module: its `Module` methods, its skill, and its
@@ -240,6 +241,8 @@ Blocked (20) and Interrupted (7) leave the xbot fit: the next Start is taken.
 | `X`, `Y` | Double | mm, the xbot's live position; NaN until the PMC has been read, at the first Reset |
 | `Rz` | Double | degrees in (-180, 180]; NaN likewise |
 | `XbotState` | String | the PMC's state of the xbot: `XBOT_IDLE`, `XBOT_MOTION`, `XBOT_WAIT`, `XBOT_OBSTACLE_DETECTED`, `XBOT_DISABLED`, `XBOT_LANDED`, ...; `ACCIDENT (...)` when the PMC switched it off after an accident; `not detected` when the PMC does not report it; `UNKNOWN` until the first Reset |
+| `KeepsPlace` | Boolean | the xbot stays where its last move sent it, until its next move or until it is dismissed: the planner does not push it. False until its first move. See [Pinned xbots](planner.md#pinned-xbots). |
+| `Dismiss(Session)` | method | the xbot is not needed any more where it is: the planner may move it again. Whoever may command the shuttle, while its skill is not running (else Busy 6). Accepted also when it keeps no place. |
 | `SetPayload(Session, PayloadKg, CgHeight)` | method | the occupant's, while the skill is not running: what the xbot carries (kg) and its centre of gravity's height above the xbot (mm). See [Speed and payload](speed-and-payload.md#payload). |
 | `PayloadKg`, `PayloadCgHeight` | Double | the payload as the PMC was told it, or has it (read at every Reset); NaN while unknown |
 | `MaxAcceleration` | Double | m/s²: what the PMC allows with that payload, which its moves keep to; NaN while unknown |
@@ -256,7 +259,7 @@ in `ErrorID`, beside its `State`.
 | 0 | None | |
 | 4 | NotReady | The module or skill is not in a state that takes the command: a skill Start while the shuttle or the table is not in Execute (or is held), a skill Reset that is not Aborted, Activate of a zone that is on, Deactivate of one that is not. |
 | 5 | NotPermitted | The caller does not hold the occupation: occupying what another session holds, releasing or commanding what it does not hold. |
-| 6 | Busy | The skill is running, or the xbot is on its way already. SetPayload while the xbot moves or is held. Deactivate while an xbot is on its way into, out of or across the zone, or stands across its edge. |
+| 6 | Busy | The skill is running, or the xbot is on its way already. SetPayload while the xbot moves or is held. Dismiss while its skill runs. Deactivate while an xbot is on its way into, out of or across the zone, or stands across its edge. |
 | 7 | Interrupted | Stopped before it arrived: a skill Stop, or a Stop of the shuttle or the table. |
 | 8 | OutOfRange | A parameter out of range (X, Y 0 to 10000 mm; Rz -180 to 180 degrees), an empty session, a negative speed, a payload the xbot does not take. |
 | 20 | Blocked | No motion of the move arrived within `BLOCKED_TIMEOUT_S`, when that is set. |

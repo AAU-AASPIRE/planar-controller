@@ -204,6 +204,12 @@ async def _move_over_opc_ua(answer_when_done=False):
             assert await read(*flyway, "MotorTemperature") == 30.5
             assert math.isnan(await read("PlanarTable", "Equipment", "PMC", "Flyways", "Flyway_3_2", "CpuTemperature"))
 
+            # It stays where it was sent to until its occupant dismisses it.
+            assert await read(*xbot, "KeepsPlace") is True and await read(*other, "KeepsPlace") is False
+            assert await call(xbot_node, "Dismiss", ua.Variant("another", ua.VariantType.String)) == (False, ErrorID.NOT_PERMITTED)
+            assert await call(xbot_node, "Dismiss", session) == (True, ErrorID.NONE)
+            assert await wait(await path(*xbot, "KeepsPlace"), False)
+
             assert await call(await path("PlanarShuttle1", "Occupation"), "Release", session) == (True, ErrorID.NONE)
             assert await wait(await path("PlanarShuttle1", "Occupation", "OccupiedBy"), "")
 
