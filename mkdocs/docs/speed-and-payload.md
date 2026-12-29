@@ -92,6 +92,20 @@ told or has; NaN while unknown.
 Planar Motor's simulator takes the payload but does not keep it. It reads back 0 kg, and
 `MaxAcceleration` 20 m/s² whatever it was told, so only a real table slows a loaded xbot down.
 
+## Weighing
+
+The PMC can also weigh what an xbot carries (pmclib's `payload_weighing_kg`). The controller does not
+use it yet; `tools/weigh.py` does, to find out how well it works and to name a load by its weight:
+
+- `look`: where the shuttles are, without mastership;
+- `noise`: how alike repeated weighings are, and how long one takes;
+- `learn bare=1,3,4`, then `learn syringe=1 cartridge=3`: keep the weight of a load;
+- `table`: the loads learned, and which of them one weighing cannot tell apart;
+- `identify --shuttles 1 --holder syringe`: exit code 0 only if it surely is that holder.
+
+It moves no shuttle but takes mastership, so stop the controller first. How exact the weight is, and
+whether the place or the height changes it, has not been measured.
+
 ## Jerk
 
 `XBOT_JERK`, in m/s³, limits the jerk of every xbot, which smooths their starts and stops. The

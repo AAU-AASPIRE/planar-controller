@@ -141,6 +141,7 @@ The following examples run from the repository root with the controller's Python
 
 | Command | Purpose |
 | --- | --- |
+| `python tools/weigh.py --help` | Weigh the shuttles with the table and name what they carry; see [Weighing](speed-and-payload.md#weighing). |
 | `python tools/jog_probe.py` | Inspect the installed jogging API without connecting or moving. |
 | `python tools/jog_probe.py --run --xbot 1 --vx 0.02 --duration 1` | Jog a prepared, levitated and idle xbot for one second and print CSV feedback. Vector speed is capped at 0.05 m/s and duration at 5 seconds. |
 | `python tools/jog_position_probe.py --run --restart --output jog-results` | Test PI position feedback: move 20 mm in X and 15 mm in Y, then return. `--restart` stops jogging before each velocity update. Without it, the test probes whether updates take effect during motion. |
