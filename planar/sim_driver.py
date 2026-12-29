@@ -46,6 +46,7 @@ class SimXbot:
         self.off = False    # switched off: in a zone switched off, or after an accident
         self.accident = False
         self.payload = (0.0, 0.0)
+        self.carries = 0.0  # kg really on it, whatever the payload set
         self.z = HOVER_Z_M  # its height (m); landed: resting on the table
         self.landed = False
 
@@ -283,6 +284,10 @@ class SimDriver(Driver):
         xb = self._xbot(xid)
         xb.payload = (kg, cg_height)
         return self.max_accel(kg)
+
+    def weigh(self, xid, seconds=None):
+        """The weight (kg) really on the xbot, which floats at rest."""
+        return self._ready(xid).carries
 
     def accident(self, xid):
         """The xbot hit something: it stops and the PMC switches it off."""

@@ -106,6 +106,11 @@ class Driver:
         """
         raise DriverError("this PMC does not take payloads")
 
+    def weigh(self, xid, seconds=None):
+        """The weight (kg) the xbot measures on itself, over the given seconds (None: the PMC's own time). It floats
+        and stands still; no other call goes to the PMC meanwhile."""
+        raise DriverError("this PMC does not weigh")
+
     def recover(self, xids):
         """Recover these xbots if the PMC switched them off after an accident; the ones it did."""
         return []
