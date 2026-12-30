@@ -3,7 +3,7 @@
 import math
 
 from . import mapf
-from .driver import HOVER_Z_M, LAND_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
+from .driver import HOVER_Z_M, LAND_S, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
 from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
 from .statemachines import ErrorID
 
@@ -285,7 +285,7 @@ class SimDriver(Driver):
         xb.payload = (kg, cg_height)
         return self.max_accel(kg)
 
-    def weigh(self, xid, seconds=None):
+    def weigh(self, xid, seconds=WEIGH_S):
         """The weight (kg) really on the xbot, which floats at rest."""
         return self._ready(xid).carries
 

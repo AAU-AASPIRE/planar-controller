@@ -21,7 +21,7 @@ if not hasattr(pm, "XBOTSTATE"):  # older pmclibs name their enums otherwise (Xb
     raise ImportError(f"{_have} is not the one the controller is written for: "
                       "pip install dependencies/pmclib-117.9.1-py3-none-any.whl")
 
-from .driver import HOVER_Z_M, LAND_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
+from .driver import HOVER_Z_M, LAND_S, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
 from .layout import parse_pmc_config, pmc_flyway_ids, wrap_angle
 from .statemachines import ErrorID
 
@@ -368,14 +368,15 @@ class PmcDriver(Driver):
                 float(kg), float(cg_height), float(now.payload_dimension_xm), float(now.payload_dimension_ym)))
             return self._read_max_accel(xid)
 
-    def weigh(self, xid, seconds=None):
-        """The weight (kg) the xbot measures (payload_weighing_kg), refused unless it floats at rest."""
+    def weigh(self, xid, seconds=WEIGH_S):
+        """The weight (kg) the xbot measures, refused unless it floats at rest. The time is always sent: without it
+        payload_weighing_kg is the PMC's old weighing, repeatable to about 1 g instead of 0.2 g."""
         with self._pmc():
             info = next((i for i in self._all() if int(i.xbot_id) == int(xid)), None)
             if info is None or info.xbot_state not in _IDLE:
                 raise DriverError(f"xbot {xid} weighs only while it floats at rest "
                                   f"({info.xbot_state.name if info else 'not there'})", ErrorID.XBOT_FAULT)
-            return float(xbot_cmd.payload_weighing_kg(int(xid), *(() if seconds is None else (float(seconds),))))
+            return float(xbot_cmd.payload_weighing_kg(int(xid), float(seconds)))
 
     def recover(self, xids):
         """Recover requested accident-disabled xbots and return the IDs recovered."""

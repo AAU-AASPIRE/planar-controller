@@ -10,6 +10,7 @@ from .statemachines import ErrorID
 HOVER_Z_M = 0.001
 Z_RANGE_M = (0.0005, 0.004)
 LAND_S = 0.4          # landing or levitating, as the PMC's LEVITATIONSPEED APPROX_400MS
+WEIGH_S = 0.2         # how long the PMC weighs, as Planar Motor recommends
 Z_SPEED_M_S = 0.01    # a height change once levitated
 
 
@@ -106,9 +107,9 @@ class Driver:
         """
         raise DriverError("this PMC does not take payloads")
 
-    def weigh(self, xid, seconds=None):
-        """The weight (kg) the xbot measures on itself, over the given seconds (None: the PMC's own time). It floats
-        and stands still; no other call goes to the PMC meanwhile."""
+    def weigh(self, xid, seconds=WEIGH_S):
+        """The weight (kg) the xbot measures on itself, over the given seconds. It floats and stands still; no other
+        call goes to the PMC meanwhile."""
         raise DriverError("this PMC does not weigh")
 
     def recover(self, xids):

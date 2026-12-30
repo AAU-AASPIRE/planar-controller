@@ -68,8 +68,8 @@ def _load(monkeypatch, state, enums=("XBOTSTATE", "PMCSTATUS", "ROTATIONMODE", "
         payloadkg=state.get("payload", (0.0,))[0], payload_cg_heightm=0.0, payload_dimension_xm=0.12,
         payload_dimension_ym=0.12)
     def weighing(*args):
-        """The PMC's weight in kg; pmclib takes an int and a float, nothing else."""
-        if [type(a) for a in args] not in ([int], [int, float]):
+        """The PMC's weight in kg; pmclib takes an int and a float. Without the time it is the old weighing: refused here."""
+        if [type(a) for a in args] != [int, float]:
             raise TypeError(f"payload_weighing_kg{args}")
         state["sent"].append(("weigh", *args))
         return 0.012
@@ -241,10 +241,10 @@ def test_a_payload_the_xbot_does_not_take_is_out_of_range_and_one_it_does_gives_
 
 
 def test_an_xbot_weighs_at_rest_over_the_time_given_and_not_while_it_moves_or_lies(pmc):
-    """The PMC's own time without one; refused before anything is sent in another state."""
+    """The recommended 0.2 s without one, never the old weighing; refused before anything is sent in another state."""
     driver, state = pmc
     assert driver.weigh(1) == driver.weigh(1, 2) == 0.012
-    assert state["sent"] == [("weigh", 1), ("weigh", 1, 2.0)]
+    assert state["sent"] == [("weigh", 1, 0.2), ("weigh", 1, 2.0)]
     for other in ("XBOT_MOTION", "XBOT_LANDED"):
         state["xbot"] = other
         with pytest.raises(_module(driver).DriverError, match="at rest"):
