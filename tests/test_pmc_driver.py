@@ -173,7 +173,7 @@ def test_a_pmclib_the_driver_is_not_written_for_says_which_to_install(monkeypatc
 
 
 @pytest.mark.parametrize("now, target, turn", [
-    (-90, 180, -90),   # absolute, the PMC would turn +270
+    (-90, 180, -90),   # told 180, the PMC would turn +270
     (180, 90, -90),
     (0, -90, -90),
     (-179, 179, -2),
@@ -181,13 +181,13 @@ def test_a_pmclib_the_driver_is_not_written_for_says_which_to_install(monkeypatc
     (90, 180, 90),
 ])
 def test_an_xbot_is_turned_the_shortest_way(pmc, now, target, turn):
-    """Verify rotation uses the shortest angular displacement."""
+    """The shortest way, and to exactly the angle asked for, as the PMC counts it (not wrapped)."""
     driver, state = pmc
     state["rz"] = math.radians(now)
     assert driver.rotate(1, math.radians(target)) == 0.5
     (label, xid, mode, rz, speed, accel, position_mode), = state["sent"]
-    assert (xid, mode, position_mode) == (1, "NO_ANGLE_WRAP", "RELATIVE")
-    assert math.degrees(rz) == pytest.approx(turn)
+    assert (xid, mode, position_mode) == (1, "NO_ANGLE_WRAP", "ABSOLUTE")
+    assert math.degrees(rz) == pytest.approx(now + turn)
 
 
 @pytest.mark.parametrize("pmc_deg, read_deg", [(-540, 180), (-450, -90), (-270, 90), (360, 0), (90, 90)])
@@ -279,6 +279,16 @@ def test_an_xbot_is_landed_and_levitated_to_a_height_its_rz_kept(pmc):
     (_, _, land, _), (_, _, levitate, _), short = state["sent"]
     assert (land, levitate) == ("LAND", "LEVITATE")
     assert short[0] == "short axes" and short[2:8] == (1, "ABSOLUTE", 0.003, 0.0, 0.0, -4 * math.pi)
+
+
+def test_an_xbot_that_still_swings_is_levitated_straight(pmc):
+    """Read 0.3 deg off its quarter turn just after it lifted (30 Dec 2026): it stands at exactly that, not at 0.3 deg,
+    where another could not pass it. Turned otherwise on purpose, it keeps its angle."""
+    driver, state = pmc
+    for deg, wanted in ((-449.7, -450.0), (30.0, 30.0)):
+        state["rz"], state["sent"][:] = math.radians(deg), []
+        driver.levitate(1, 0.003)
+        assert math.degrees(state["sent"][-1][7]) == pytest.approx(wanted)
 
 
 def test_a_height_out_of_the_xbots_range_is_refused_and_nothing_sent(pmc):

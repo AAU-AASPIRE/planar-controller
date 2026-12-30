@@ -58,6 +58,12 @@ _RTN_CODES = {
 }
 
 
+def squared(rz, within=math.radians(1.0)):
+    """The quarter turn (rad, not wrapped) that ``rz`` is at, or ``rz`` itself if it is further from one than ``within``."""
+    quarter = round(rz / (math.pi / 2)) * (math.pi / 2)
+    return quarter if abs(rz - quarter) <= within else rz
+
+
 class PmcDriver(Driver):
     """Implement the driver contract using pmclib, with one lock around the shared session."""
     supports_blended_moves = True
@@ -276,7 +282,8 @@ class PmcDriver(Driver):
 
     def levitate(self, xid, z=None):
         """Lift the xbot (levitation_command LEVITATE, about 400 ms, when it is landed: waited for, up to
-        LEVITATE_WAIT_S), then to height z with a short-axes move (its Rx, Ry 0 and its Rz kept)."""
+        LEVITATE_WAIT_S), then to height z with a short-axes move (its Rx, Ry 0 and its Rz kept: exactly the quarter
+        turn it is at, as it still swings by tenths of a degree when it has just lifted)."""
         z = HOVER_Z_M if z is None else float(z)
         if not Z_RANGE_M[0] - 1e-9 <= z <= Z_RANGE_M[1] + 1e-9:
             raise DriverError(f"xbot {xid}: height {z * 1000:g} mm is out of its range "
@@ -298,7 +305,7 @@ class PmcDriver(Driver):
             now = float(getattr(info, "z_pos", HOVER_Z_M))
             if abs(z - now) > 1e-5:
                 xbot_cmd.short_axes_motion_si(
-                    self._next_label(), int(xid), pm.POSITIONMODE.ABSOLUTE, z, 0.0, 0.0, float(info.rz_pos),
+                    self._next_label(), int(xid), pm.POSITIONMODE.ABSOLUTE, z, 0.0, 0.0, squared(float(info.rz_pos)),
                     Z_SPEED_M_S, 1.0, 1.0, 1.0, pm.SHORTAXESCENTERMODE.XBOT_CENTER, 0.0, 0.0)
                 total += abs(z - now) / Z_SPEED_M_S
             return total
@@ -311,12 +318,13 @@ class PmcDriver(Driver):
                 float(x), float(y), 0.0, float(speed), float(accel), 0.0))
 
     def rotate(self, xid, rz):
-        """Turn by the shortest relative angular difference, avoiding the PMC's unwrapped absolute angles."""
+        """Turn the shorter way to exactly rz. The PMC's angles are not wrapped: its own angle nearest to that. (Turned
+        by a difference, a shuttle that still swung when it was read stayed crooked, and could not pass another.)"""
         with self._pmc():
             now = next(float(i.rz_pos) for i in self._all() if int(i.xbot_id) == int(xid))
             return float(xbot_cmd.rotary_motion_p2p(
-                self._next_label(), int(xid), pm.ROTATIONMODE.NO_ANGLE_WRAP, wrap_angle(float(rz) - now),
-                float(self.turn_speed), float(self.turn_accel), pm.POSITIONMODE.RELATIVE))
+                self._next_label(), int(xid), pm.ROTATIONMODE.NO_ANGLE_WRAP, now + wrap_angle(float(rz) - now),
+                float(self.turn_speed), float(self.turn_accel), pm.POSITIONMODE.ABSOLUTE))
 
     def stop(self, xid=0):
         """Stop one xbot, or all for xid=0, and clear its queued motion commands."""
