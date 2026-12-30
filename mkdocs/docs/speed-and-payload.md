@@ -98,13 +98,29 @@ The PMC can also weigh what an xbot carries (pmclib's `payload_weighing_kg`). Th
 use it yet; `tools/weigh.py` does, to find out how well it works and to name a load by its weight:
 
 - `look`: where the shuttles are, without mastership;
+- `bring --shuttles 1 --to ne`: move a shuttle to a corner of its own flyway, turned to 0;
 - `noise`: how alike repeated weighings are, and how long one takes;
 - `learn bare=1,3,4`, then `learn syringe=1 cartridge=3`: keep the weight of a load;
 - `table`: the loads learned, and which of them one weighing cannot tell apart;
 - `identify --shuttles 1 --holder syringe`: exit code 0 only if it surely is that holder.
 
-It moves no shuttle but takes mastership, so stop the controller first. How exact the weight is, and
-whether the place or the height changes it, has not been measured.
+It takes mastership, so stop the controller first. Only `bring` moves shuttles in X, Y and Rz; the
+others change the height while they weigh and put it back.
+
+What Planar Motor says of it ([Weigh XBot](https://docs.planarmotor.com/tech-portal/weigh-xbot)):
+
+- resolution 0.1 g, repeatability about 0.2 g, measured over 0.2 s; the accuracy depends on the calibration;
+- at a height of 1 mm and with Rx = Ry = Rz = 0;
+- the weight depends on the place: always the same one, best with two edges of the xbot on two edges
+  of the flyway ([Weigh XBot Async](https://docs.planarmotor.com/tech-portal/weigh-xbot-async));
+- one weighing at a time on a flyway.
+
+`payload_weighing_kg` without a duration is the older weighing, repeatable to about 1 g: the driver
+always sends one. The call holds the PMC session while it weighs. The weighing that does not
+(`StartXbotWeighing`) needs a newer pmclib (117.15.01) and firmware 117.26.45.
+
+On the lab's table a shuttle with a syringe holder read 109.7 and 109.6 g. Without a holder it shakes at
+1 mm, and two weighings were 7 g apart: use a holder as the `--reference` then.
 
 ## Jerk
 
