@@ -3,7 +3,7 @@
 import math
 
 from . import mapf
-from .driver import HOVER_Z_M, LAND_S, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
+from .driver import HOVER_Z_M, LAND_S, PMC_Z_M, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
 from .layout import POSITION_TOLERANCE_M, hull, overlap, wrap_angle
 from .statemachines import ErrorID
 
@@ -183,7 +183,7 @@ class SimDriver(Driver):
                               f"({Z_RANGE_M[0] * 1000:g} to {Z_RANGE_M[1] * 1000:g} mm)", ErrorID.OUT_OF_RANGE)
         xb = self._ready(xid, flying=False)
         self.commands.append((self.now, xid, "levitate", z))
-        total = (LAND_S if xb.landed else 0.0) + abs(z - (HOVER_Z_M if xb.landed else xb.z)) / Z_SPEED_M_S
+        total = (LAND_S if xb.landed else 0.0) + abs(z - (PMC_Z_M if xb.landed else xb.z)) / Z_SPEED_M_S
         xb.motion = ("z", xb.z, z, self.now, total, abs(z - xb.z), None, None)
         xb.landed = False  # off the table as soon as it lifts
         return total

@@ -85,7 +85,7 @@ and seconds.
 
 | Method | Needed | |
 | --- | --- | --- |
-| `connect()` | yes | Connect, take mastership (`DriverError` with MastershipLost if another program keeps it), recover the xbots switched off after an accident, levitate. Returns the `Layout`. |
+| `connect()` | yes | Connect, take mastership (`DriverError` with MastershipLost if another program keeps it), recover the xbots switched off after an accident, levitate (to 3 mm, `HOVER_Z_M`). Returns the `Layout`. |
 | `read()` | yes | `{xid: Reading(x, y, rz, state, detail)}`, where state is `idle`, `moving`, `fault` or `off`, and detail is the PMC's word for it. A `DriverError` with MastershipLost once another program has taken mastership. |
 | `move(xid, x, y, speed, accel)` | yes | One straight motion to (x, y), at most speed and accel. Returns the seconds it should take. |
 | `rotate(xid, rz)` | yes | Turn to rz the shortest way, by at most half a turn. Returns the seconds it should take. |
@@ -181,7 +181,9 @@ module refuses to load with an older pmclib, and says which to install.
   `INVALIDPARAMS` becomes OutOfRange.
 - **`connect`**: connects (to `PMC_IP`, or by auto search) and takes mastership. It activates
   the xbots and waits up to 30 s for the PMC to be ready. It recovers xbots switched off after an
-  accident, and levitates the rest (not those in a zone switched off). It resumes motions paused
+  accident, and levitates the rest (not those in a zone switched off). The PMC lifts an xbot to 1 mm only: the
+  driver sends it on to 3 mm (`HOVER_Z_M`), also after an accident and in a zone switched on, and it
+  reads as moving until it is there. It resumes motions paused
   by a controller that stopped while holding, and sets `XBOT_JERK`. Last, it has the PMC save
   its configuration as XML, to read the table's layout and the flyways' ids.
 - **`read`**: every xbot's pose and state. Every second it asks whether it is still the PMC's

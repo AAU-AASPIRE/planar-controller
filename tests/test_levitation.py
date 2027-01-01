@@ -4,7 +4,7 @@ a module's support (a scale's pedestal under the filling needle) and lifted agai
 import pytest
 
 from harness import SIM
-from planar.driver import HOVER_Z_M, LAND_S, DriverError
+from planar.driver import HOVER_Z_M, LAND_S, PMC_Z_M, DriverError
 from planar.sim_driver import SimDriver
 from planar.statemachines import ErrorID
 
@@ -26,8 +26,8 @@ def test_a_landed_xbot_reads_idle_and_landed_and_moves_in_x_and_y_only_once_levi
             refused()
         assert e.value.code == ErrorID.XBOT_LANDED and "levitate it first" in str(e.value)
     took = d.levitate(1)
-    assert took == pytest.approx(LAND_S) and not d.read()[1].landed
-    d.advance(LAND_S + took)
+    assert took == pytest.approx(LAND_S + (HOVER_Z_M - PMC_Z_M) / 0.01) and not d.read()[1].landed
+    d.advance(LAND_S + took + 0.001)
     assert (d.read()[1].state, d.read()[1].z) == ("idle", pytest.approx(HOVER_Z_M))
     d.move(1, 0.18, 0.18, 0.5, 2.0)
 

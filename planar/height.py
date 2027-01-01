@@ -10,13 +10,12 @@ reads the xbot landed, or levitated at its height, as a move's does.
 
 import logging
 
-from .driver import DriverError
+from .driver import HOVER_Z_M, Z_TOLERANCE_M, DriverError
 from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
 
 GRACE_S = 2.0          # longer than the driver says it takes, and it has failed (MOTION_TIMEOUT)
-Z_TOLERANCE_M = 0.0002
 
 
 class HeightMoves:
@@ -30,6 +29,8 @@ class HeightMoves:
         """Land (``land``) or levitate to ``z`` (m; None: the hover height) the xbot read as ``reading``."""
         if xid in self.going:
             return ErrorID.BUSY
+        if z is None and not land:
+            z = HOVER_Z_M
         if reading is None or reading.state == "off":
             return ErrorID.XBOT_NOT_DETECTED
         if reading.state != "idle":
@@ -53,7 +54,7 @@ class HeightMoves:
         for xid, (land, z, finished, deadline) in list(self.going.items()):
             r = readings.get(xid)
             if r is not None and r.state == "idle" and (
-                    r.landed if land else not r.landed and (z is None or abs(r.z - z) <= Z_TOLERANCE_M)):
+                    r.landed if land else not r.landed and abs(r.z - z) <= Z_TOLERANCE_M):
                 del self.going[xid]
                 finished(True, None, None)
             elif r is None or r.state in ("fault", "off") or now > deadline:

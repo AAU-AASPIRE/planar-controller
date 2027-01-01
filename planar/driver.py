@@ -5,9 +5,12 @@ from dataclasses import dataclass
 from .statemachines import ErrorID
 
 # Height (Z, m): a levitated xbot flies at HOVER_Z_M unless told otherwise, between Z_RANGE_M. The lab's xbots are
-# the smallest, S3 (120 x 120 mm): at most 4 mm up (the user, 22 Dec 2026). The lowest flying height and the
-# hover height are assumptions until measured on the table.
-HOVER_Z_M = 0.001
+# the smallest, S3 (120 x 120 mm): at most 4 mm up (the user, 22 Dec 2026). The hover height is the user's (1 Jan 2027):
+# an empty shuttle shakes at 1 mm and not at 3 mm (measured 28 Dec 2026), and the modules' and robots' places were
+# taken at 3 mm. The PMC itself lifts an xbot to PMC_Z_M only. The lowest flying height is an assumption.
+HOVER_Z_M = 0.003
+PMC_Z_M = 0.001
+Z_TOLERANCE_M = 0.0002  # at its height
 Z_RANGE_M = (0.0005, 0.004)
 LAND_S = 0.4          # landing or levitating, as the PMC's LEVITATIONSPEED APPROX_400MS
 WEIGH_S = 0.2         # how long the PMC weighs, as Planar Motor recommends
@@ -47,7 +50,7 @@ class Driver:
         raise DriverError("this driver has no blended XY motion")
 
     def connect(self):
-        """Connect, take mastership, recover and levitate xbots, and return the Layout. Raise
+        """Connect, take mastership, recover and levitate xbots (to HOVER_Z_M), and return the Layout. Raise
         MASTERSHIP_LOST if control is unavailable.
         """
         raise NotImplementedError

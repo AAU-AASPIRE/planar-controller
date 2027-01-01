@@ -291,6 +291,53 @@ def test_an_xbot_that_still_swings_is_levitated_straight(pmc):
         assert math.degrees(state["sent"][-1][7]) == pytest.approx(wanted)
 
 
+def _flying(state):
+    """The stand-in's short-axes move brings the xbot to its height at once; what was sent there (mm)."""
+    sent = []
+
+    def short(*args):
+        sent.append(round(args[3] * 1000, 3))
+        state["z"] = args[3]
+    return short, sent
+
+
+def test_connected_the_xbots_go_to_the_hover_height_as_the_pmc_lifts_them_to_1_mm_only(pmc, monkeypatch):
+    """The user, 1 Jan 2027: 3 mm. One at its height already is sent nowhere."""
+    driver, state = pmc
+    module = _module(driver)
+    short, sent = _flying(state)
+    monkeypatch.setattr(module.xbot_cmd, "short_axes_motion_si", short)
+    ready = _Member("PMC_FULLCTRL")
+    for name, answer in {"auto_search_and_connect_to_pmc": True, "check_tcp_connection": True, "gain_mastership": None,
+                         "get_pmc_status": ready}.items():
+        monkeypatch.setattr(module.sys_cmd, name, lambda *a, answer=answer: answer, raising=False)
+    monkeypatch.setattr(module.sys_cmd, "save_pmc_config_xml_file", lambda path: None, raising=False)
+    monkeypatch.setattr(module.xbot_cmd, "get_xbot_ids", lambda: types.SimpleNamespace(xbot_count=1, xbot_ids_array=[1]))
+    made = type(driver).connect.__globals__
+    monkeypatch.setitem(made, "pmc_flyway_ids", lambda path: {})
+    monkeypatch.setitem(made, "parse_pmc_config", lambda path: "the layout")
+    assert driver.connect() == "the layout" and sent == [3.0]
+    assert driver.read()[1].state == "idle" and driver.read()[1].z == 0.003
+    assert driver.connect() == "the layout" and sent == [3.0]
+
+
+def test_an_xbot_recovered_after_an_accident_reads_idle_only_once_at_the_hover_height(pmc, monkeypatch):
+    driver, state = pmc
+    short, sent = _flying(state)
+    monkeypatch.setattr(_module(driver).xbot_cmd, "short_axes_motion_si", lambda *args: sent.append("asked"))
+    monkeypatch.setattr(_module(driver).xbot_cmd, "recover_accident_xbot", lambda *args: None, raising=False)
+    for enum in ("RECOVERXBOTMODE", "RECOVERXBOTOPTIONS"):
+        monkeypatch.setattr(_module(driver).pm, enum, _Names(), raising=False)
+    state["accidents"], state["xbot"] = [1], "XBOT_DISABLED"
+    assert driver.recover([1]) == [1] and driver.read()[1].state == "off" and sent == []
+    state["accidents"], state["xbot"] = [], "XBOT_IDLE"
+    assert [driver.read()[1].state for _ in range(3)] == ["moving"] * 3 and sent == ["asked"], "asked once a second"
+    state["z"] = 0.003
+    assert driver.read()[1].state == "idle"
+    state["z"] = 0.001
+    assert driver.read()[1].state == "idle", "lowered on purpose since (to weigh): left there"
+
+
 def test_a_height_out_of_the_xbots_range_is_refused_and_nothing_sent(pmc):
     driver, state = pmc
     module = _module(driver)

@@ -21,13 +21,15 @@ if not hasattr(pm, "XBOTSTATE"):  # older pmclibs name their enums otherwise (Xb
     raise ImportError(f"{_have} is not the one the controller is written for: "
                       "pip install dependencies/pmclib-117.9.1-py3-none-any.whl")
 
-from .driver import HOVER_Z_M, LAND_S, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Driver, DriverError, Reading
+from .driver import (HOVER_Z_M, LAND_S, WEIGH_S, Z_RANGE_M, Z_SPEED_M_S, Z_TOLERANCE_M, Driver, DriverError,
+                     Reading)
 from .layout import parse_pmc_config, pmc_flyway_ids, wrap_angle
 from .statemachines import ErrorID
 
 log = logging.getLogger(__name__)
 
 LEVITATE_WAIT_S = 3.0     # how long levitate() waits for a landed xbot to fly before the height move
+RISE_AGAIN_S = 1.0        # an xbot the PMC lifted that is not at the hover height by then is sent there again
 MASTERSHIP_CHECK_S = 1.0  # how often read() asks the PMC whether this is still its master
 ACCIDENT_CHECK_S = 1.0    # how often, while an xbot reads as off or in fault, whether it had an accident
 _ZONE_OPERATIONS = {
@@ -128,6 +130,7 @@ class PmcDriver(Driver):
         self._accidents, self._accidents_checked = set(), 0.0
         self._flyway_ids = {}  # (column, row): the PMC's flyway id
         self._zone_ids = set()
+        self._rising = {}  # xbots the PMC itself lifts (to 1 mm only), to go to the hover height: xid -> when to send it
 
     @contextmanager
     def _pmc(self, code=ErrorID.PMC_ERROR):
@@ -181,6 +184,8 @@ class PmcDriver(Driver):
                     log.debug("xbot %d: resume: %s", xid, e)
                 if self.jerk:
                     xbot_cmd.set_jerk_limit(int(xid), pm.JERKLIMAXIS.X, float(self.jerk))
+            self._rising = dict.fromkeys(map(int, self._ids()), 0.0)
+            self._wait_risen()
             sys_cmd.save_pmc_config_xml_file(self.config_path)
             self._flyway_ids = pmc_flyway_ids(self.config_path)
             return parse_pmc_config(self.config_path)
@@ -225,6 +230,39 @@ class PmcDriver(Driver):
             xbot_cmd.levitation_command(0, pm.LEVITATEOPTIONS.LEVITATE)
             time.sleep(0.5)
 
+    def _rise(self, infos, now):
+        """Send the xbots the PMC has lifted itself (at connect, after an accident, in a zone switched on) to the
+        hover height once they are at rest. The ids of those not there yet: they read as moving."""
+        below = set()
+        for i in infos:
+            xid = int(i.xbot_id)
+            if xid not in self._rising or i.xbot_state not in _IDLE:
+                continue                                # off, in fault or moving: as it reads, until it is at rest
+            if abs(float(getattr(i, "z_pos", HOVER_Z_M)) - HOVER_Z_M) <= Z_TOLERANCE_M:
+                del self._rising[xid]
+                continue
+            below.add(xid)
+            if now >= self._rising[xid]:
+                self._rising[xid] = now + RISE_AGAIN_S
+                try:
+                    self.levitate(xid, rising=True)
+                except DriverError as e:
+                    log.warning("xbot %d: to the hover height: %s", xid, e)
+        return below
+
+    def _wait_risen(self):
+        """Until the xbots at rest are at the hover height, up to LEVITATE_WAIT_S; one that is not reads as moving."""
+        deadline = time.monotonic() + LEVITATE_WAIT_S
+        while True:
+            below = self._rise(self._all(), time.monotonic())
+            moving = {int(i.xbot_id) for i in self._all() if i.xbot_state in _MOVING} & set(self._rising)
+            if not below and not moving:
+                return
+            if time.monotonic() > deadline:
+                log.warning("xbots %s are not at the hover height", sorted(below | moving))
+                return
+            time.sleep(0.05)
+
     def _ids(self):
         """Return currently detected xbot IDs."""
         rtn = xbot_cmd.get_xbot_ids()
@@ -257,11 +295,12 @@ class PmcDriver(Driver):
                 self._accidents_checked = now
                 rtn = xbot_cmd.get_all_accident_xbots()
                 self._accidents = set(rtn.xbot_ids_array[:rtn.xbot_count])
+            below = self._rise(infos, now) if self._rising else ()
         out = {}
         for i in infos:
             state = i.xbot_state
             if state in _IDLE or state in _LANDED:
-                kind = "idle"
+                kind = "moving" if int(i.xbot_id) in below else "idle"
             elif state in _MOVING:
                 kind = "moving"
             elif state in _FAULT:
@@ -277,18 +316,22 @@ class PmcDriver(Driver):
     def land(self, xid):
         """Set the xbot down where it stands (levitation_command LAND, about 400 ms)."""
         with self._pmc():
+            self._rising.pop(int(xid), None)
             xbot_cmd.levitation_command(int(xid), pm.LEVITATEOPTIONS.LAND, pm.LEVITATIONSPEED.APPROX_400MS)
         return LAND_S
 
-    def levitate(self, xid, z=None):
+    def levitate(self, xid, z=None, rising=False):
         """Lift the xbot (levitation_command LEVITATE, about 400 ms, when it is landed: waited for, up to
         LEVITATE_WAIT_S), then to height z with a short-axes move (its Rx, Ry 0 and its Rz kept: exactly the quarter
-        turn it is at, as it still swings by tenths of a degree when it has just lifted)."""
+        turn it is at, as it still swings by tenths of a degree when it has just lifted). ``rising``: the driver's own
+        (``_rise``); any other ends that."""
         z = HOVER_Z_M if z is None else float(z)
         if not Z_RANGE_M[0] - 1e-9 <= z <= Z_RANGE_M[1] + 1e-9:
             raise DriverError(f"xbot {xid}: height {z * 1000:g} mm is out of its range "
                               f"({Z_RANGE_M[0] * 1000:g} to {Z_RANGE_M[1] * 1000:g} mm)", ErrorID.OUT_OF_RANGE)
         with self._pmc():
+            if not rising:
+                self._rising.pop(int(xid), None)
             info = next(i for i in self._all() if int(i.xbot_id) == int(xid))
             total = 0.0
             if info.xbot_state in _LANDED:
@@ -393,6 +436,7 @@ class PmcDriver(Driver):
             accidents = set(rtn.xbot_ids_array[:rtn.xbot_count]) & {int(x) for x in xids}
             for xid in sorted(accidents):
                 xbot_cmd.recover_accident_xbot(xid, pm.RECOVERXBOTMODE.STOP, pm.RECOVERXBOTOPTIONS.DEFAULT)
+                self._rising[int(xid)] = 0.0
             self._accidents -= accidents
             return sorted(accidents)
 
@@ -413,6 +457,9 @@ class PmcDriver(Driver):
         """Apply the named zone operation through the PMC command mapping."""
         with self._pmc():
             _ZONE_OPERATIONS[operation](int(zid))
+            if operation == "activate":                  # the PMC lifts the xbots inside
+                status = sys_cmd.get_zone_status(int(zid))
+                self._rising.update(dict.fromkeys(map(int, status.xbot_ids[:status.xbot_count]), 0.0))
 
     def flyways(self):
         """Read each flyway's power and temperatures, locking one vendor call at a time."""
